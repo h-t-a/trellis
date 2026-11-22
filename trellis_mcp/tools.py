@@ -39,6 +39,7 @@ STANDARD_FILE_MAP: dict[str, str] = {
     "database-standard": "docs/standards/database-standard.md",
     "threat-modeling": "docs/standards/threat-modeling.md",
     "network-standard": "docs/standards/network-standard.md",
+    "re-policy": "docs/standards/re-policy.md",
     "spec-template": "templates/spec-template.md",
     "implementation-plan": "templates/implementation-plan.md",
     "walkthrough": "templates/walkthrough.md",
@@ -1948,10 +1949,61 @@ def tool_trellis_mcp_registry(
     )
 
 
+_SAFE_RE_TARGET_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+_RE_AUTH_REQUIRED_FIELDS: tuple[str, ...] = (
+    "ownership basis",
+    "authorized scope",
+    "lab isolation",
+    "human approver",
+)
+
+
+def check_re_authorization(
+    target: str, workspace_root: Path | None = None
+) -> tuple[bool, str]:
+    """Fail-closed Tier 3 authorization gate for reverse engineering targets ([REQ-TRL-43])."""
+    clean_target = str(target or "").strip()
+    if not clean_target or not _SAFE_RE_TARGET_RE.match(clean_target) or ".." in clean_target:
+        return (
+            False,
+            "BLOCKED: Invalid reverse engineering target identifier. "
+            "Use a safe slug and run /pb-re-authorize first ([REQ-TRL-43]).",
+        )
+    root = _resolve_root(workspace_root)
+    candidate = root / "docs" / "re" / f"{clean_target}-authorization.md"
+    if not _is_within_root(root, candidate):
+        return (
+            False,
+            "BLOCKED: Authorization path escapes workspace root ([REQ-TRL-19, REQ-TRL-43]).",
+        )
+    if not candidate.is_file():
+        return (
+            False,
+            f"BLOCKED: Missing authorization record at `docs/re/{clean_target}-authorization.md`. "
+            "Run `/pb-re-authorize` and obtain human sign-off first ([REQ-TRL-43]).",
+        )
+    try:
+        content = candidate.read_text(encoding="utf-8")
+    except OSError as exc:
+        return False, f"BLOCKED: Unable to read authorization file: {exc}"
+    lower_content = content.lower()
+    missing = [field for field in _RE_AUTH_REQUIRED_FIELDS if field not in lower_content]
+    if missing:
+        return (
+            False,
+            f"BLOCKED: Incomplete authorization record `docs/re/{clean_target}-authorization.md` "
+            f"(missing: {', '.join(missing)}). Complete `/pb-re-authorize` first ([REQ-TRL-43]).",
+        )
+    return (
+        True,
+        f"AUTHORIZED: Valid Tier 3 authorization record verified at `docs/re/{clean_target}-authorization.md`.",
+    )
+
+
 def tool_trellis_skill_route(
     args: dict[str, Any], workspace_root: Path | None = None
 ) -> dict[str, Any]:
-    """Deterministically route a task description to the optimal Trellis skill, pack, and gate ([REQ-TRL-33])."""
+    """Deterministically route a task description to the optimal Trellis skill, pack, and gate ([REQ-TRL-33, REQ-TRL-43])."""
     task = str(args.get("task", "")).strip().lower()
     if not task:
         return _err("`task` argument is required for trellis_skill_route")
@@ -2026,6 +2078,38 @@ def tool_trellis_skill_route(
             if std not in collected_standards:
                 collected_standards.append(std)
 
+    # Enforce Tier 3 RE authorization gate if a target is supplied for an RE analysis skill ([REQ-TRL-43])
+    auth_extra: dict[str, Any] = {}
+    auth_note_md = ""
+    raw_target = str(args.get("target", "")).strip()
+    if raw_target and top_matches:
+        top_item = top_matches[0][1]
+        if top_item.get("requires_authorization") or top_item.get("id") == "pb-re-understand":
+            auth_ok, auth_msg = check_re_authorization(raw_target, workspace_root=root)
+            auth_extra["authorized"] = auth_ok
+            auth_extra["authorization_message"] = auth_msg
+            auth_note_md = f"\n- **Authorization Gate:** {auth_msg}"
+            if not auth_ok:
+                top_tier = 3
+                auth_skill = next(
+                    (s for s in skills_catalog if s.get("id") == "pb-re-authorize"),
+                    None,
+                )
+                if auth_skill and matched_skills[0]["id"] != "pb-re-authorize":
+                    matched_skills.insert(
+                        0,
+                        {
+                            "id": auth_skill["id"],
+                            "pack": auth_skill.get("pack", "reverse"),
+                            "tier": auth_skill.get("tier", 3),
+                            "quota_class": auth_skill.get("quota_class", "S"),
+                            "why": auth_msg,
+                        },
+                    )
+                    for std in auth_skill.get("standards", []):
+                        if std not in collected_standards:
+                            collected_standards.append(std)
+
     if top_tier == 3:
         gate_note = "Tier 3: Strictly human-authorized only. Zero autonomous action."
     elif top_tier == 2:
@@ -2036,7 +2120,7 @@ def tool_trellis_skill_route(
     rendered_text = (
         f"# Trellis Skill Router (`[REQ-TRL-33]`)\n\n"
         f"- **Task:** `{task}`\n"
-        f"- **Gate:** **{gate_note}**\n\n"
+        f"- **Gate:** **{gate_note}**{auth_note_md}\n\n"
         f"## Recommended Skills\n"
         + "\n".join(
             f"- `{s['id']}` (Pack: `{s['pack']}`, Tier: `{s['tier']}`, Quota: `{s['quota_class']}`): {s['why']}"
@@ -2046,12 +2130,13 @@ def tool_trellis_skill_route(
         + "\n".join(f"- `docs/standards/{std}.md`" for std in collected_standards)
     )
 
-    res = {
+    res: dict[str, Any] = {
         "skills": matched_skills,
         "gate": gate_note,
         "standards": collected_standards,
         "content": [{"type": "text", "text": rendered_text}],
     }
+    res.update(auth_extra)
     return res
 
 
@@ -2365,6 +2450,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "task": {"type": "string", "description": "Description of the development task, bug symptom, or engineering request."},
+                "target": {"type": "string", "description": "Optional target slug for Tier 3 authorization gate checks (e.g., reverse engineering targets)."},
             },
             "required": ["task"],
         },
