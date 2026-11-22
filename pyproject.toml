@@ -22,3 +22,20 @@ trellis-mcp = "trellis_mcp.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["trellis_mcp*"]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E9", "F", "B", "S"]
+ignore = [
+    "S104",  # Explicit --host 0.0.0.0 checks guarded by mandatory non-loopback TLS gate
+    "S110",  # Best-effort non-fatal OS/audit fallbacks
+    "S112",  # Best-effort file-read skip loops during workspace scanning
+    "S603",  # Subprocess calls use explicit argv lists (never shell=True)
+    "S607",  # Native OS tools (git, ssh-keygen) invoked by argv list
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "S105", "S106", "S108", "S310"]

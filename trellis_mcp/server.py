@@ -14,7 +14,6 @@ from trellis_mcp.knowledge import tool_trellis_search_knowledge
 from trellis_mcp.pipeline import tool_trellis_pipeline, tool_trellis_synthesize
 from trellis_mcp.router import tool_trellis_route_model
 from trellis_mcp.tools import (
-    PACKAGE_ROOT,
     STANDARD_FILE_MAP,
     TOOL_DEFINITIONS,
     list_bundled_skills,

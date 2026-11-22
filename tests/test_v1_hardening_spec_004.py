@@ -1072,3 +1072,61 @@ class TestSpec004V1Hardening(unittest.TestCase):
         ):
             sk_txt = (REPO_ROOT / "skills" / "security" / sec_skill / "SKILL.md").read_text(encoding="utf-8")
             self.assertIn("threat-modeling-guide.md", sk_txt, f"{sec_skill} should link threat-modeling-guide.md")
+
+    def test_req_trl_56_57_ci_sha_pinned_dependabot_codeql_and_ruff(self) -> None:
+        """[REQ-TRL-56..57] GitHub Actions are 40-char SHA-pinned, Dependabot & CodeQL exist, ruff enforces E9/F/B/S, and CI runs functional .pyz smoke tests."""
+        import re
+
+        workflows_dir = REPO_ROOT / ".github" / "workflows"
+        ci_yml = workflows_dir / "ci.yml"
+        codeql_yml = workflows_dir / "codeql.yml"
+        dependabot_yml = REPO_ROOT / ".github" / "dependabot.yml"
+
+        self.assertTrue(ci_yml.is_file(), "Missing .github/workflows/ci.yml")
+        self.assertTrue(codeql_yml.is_file(), "Missing .github/workflows/codeql.yml")
+        self.assertTrue(dependabot_yml.is_file(), "Missing .github/dependabot.yml")
+
+        # 1. Every `uses:` across all workflows must be pinned to a 40-char commit SHA with # vX comment
+        sha_re = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+        for wf in sorted(workflows_dir.glob("*.yml")):
+            wf_txt = wf.read_text(encoding="utf-8")
+            uses_matches = re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)(.*)$", wf_txt, re.MULTILINE)
+            self.assertGreater(len(uses_matches), 0, f"No uses: entries found in {wf.name}")
+            for ref, comment in uses_matches:
+                self.assertRegex(
+                    ref,
+                    sha_re,
+                    f"Unpinned GitHub Action in {wf.name}: {ref!r} (must pin to 40-char commit SHA)",
+                )
+                self.assertIn(
+                    "# v",
+                    comment,
+                    f"SHA-pinned action in {wf.name} should carry a trailing `# vX.Y.Z` version comment: {ref}",
+                )
+
+        # 2. Dependabot monitors github-actions weekly
+        dep_txt = dependabot_yml.read_text(encoding="utf-8")
+        self.assertIn("github-actions", dep_txt)
+        self.assertIn("weekly", dep_txt)
+
+        # 3. CodeQL scans python with least-privilege permissions
+        cq_txt = codeql_yml.read_text(encoding="utf-8")
+        self.assertIn("security-events: write", cq_txt)
+        self.assertIn("python", cq_txt)
+        self.assertIn("github/codeql-action/init@", cq_txt)
+        self.assertIn("github/codeql-action/analyze@", cq_txt)
+
+        # 4. pyproject.toml configures [tool.ruff] with E9, F, B, S and ci.yml runs ruff check without syntax-only narrow flag
+        pyproj_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("[tool.ruff]", pyproj_txt)
+        self.assertIn("[tool.ruff.lint]", pyproj_txt)
+        for code in ('"E9"', '"F"', '"B"', '"S"'):
+            self.assertIn(code, pyproj_txt, f"Missing Ruff rule group {code} in pyproject.toml")
+
+        ci_txt = ci_yml.read_text(encoding="utf-8")
+        self.assertNotIn("--select E9,F63,F7,F82", ci_txt)
+        self.assertIn("ruff check trellis_mcp tests", ci_txt)
+
+        # 5. CI executes a functional isolated-tempdir .pyz smoke test for skill_route, route_model, and search_knowledge
+        for tool_name in ("trellis_skill_route", "trellis_route_model", "trellis_search_knowledge"):
+            self.assertIn(tool_name, ci_txt, f"CI .pyz smoke test must exercise {tool_name}")

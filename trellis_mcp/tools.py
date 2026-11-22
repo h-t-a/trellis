@@ -851,7 +851,7 @@ def tool_trellis_budget(
         if file_count <= 1 and touches_tier2_3:
             task_class = "Class M (auto-upgraded from Class S: touches Tier 2/3 domain)"
             note = (
-                f"F03 Safety Guard triggered: 1-file change touches Tier 2/3 domain "
+                "F03 Safety Guard triggered: 1-file change touches Tier 2/3 domain "
                 f"({', '.join(matched_keywords) or 'explicit flag'}). Class S is restricted to Tier 1."
             )
         else:
@@ -2441,7 +2441,7 @@ def tool_trellis_skill_route(
     top_tier = 1
     collected_standards: list[str] = []
 
-    for score, item in top_matches:
+    for _score, item in top_matches:
         matched_skills.append({
             "id": item["id"],
             "pack": item.get("pack", "core"),
@@ -2532,15 +2532,15 @@ def tool_trellis_skill_route(
         gate_note = "Tier 1: Autonomous execution within budget."
 
     rendered_text = (
-        f"# Trellis Skill Router (`[REQ-TRL-33]`)\n\n"
+        "# Trellis Skill Router (`[REQ-TRL-33]`)\n\n"
         f"- **Task:** `{task}`\n"
         f"- **Gate:** **{gate_note}**{auth_note_md}\n\n"
-        f"## Recommended Skills\n"
+        "## Recommended Skills\n"
         + "\n".join(
             f"- `{s['id']}` (Pack: `{s['pack']}`, Tier: `{s['tier']}`, Quota: `{s['quota_class']}`): {s['why']}"
             for s in matched_skills
         )
-        + f"\n\n## Canonical Standards to Consult\n"
+        + "\n\n## Canonical Standards to Consult\n"
         + "\n".join(f"- `docs/standards/{std}.md`" for std in collected_standards)
     )
 
