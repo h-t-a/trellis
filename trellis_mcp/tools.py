@@ -1402,7 +1402,7 @@ def tool_trellis_doctor(
             except (OSError, json.JSONDecodeError) as exc:
                 findings.append(f"Invalid JSON in `{rel}`: {exc}")
 
-    # 5b. Audit ai-bom.json catalog freshness & deprecations ([REQ-TRL-28])
+    # 5b. Audit ai-bom.json catalog freshness, provenance & deprecations ([REQ-TRL-28, REQ-TRL-59])
     aibom_path = root / "docs" / "standards" / "ai-bom.json"
     if aibom_path.is_file():
         try:
@@ -1429,6 +1429,11 @@ def tool_trellis_doctor(
                             findings.append(f"Model `{mid}` in `ai-bom.json` has not been verified in >90 days (last verified {v_d})")
                     except ValueError:
                         pass
+                source_url = str(m.get("source_url", "")).strip()
+                if not source_url.startswith("https://"):
+                    findings.append(f"Model `{mid}` in `ai-bom.json` is missing an `https://` `source_url`")
+                if not str(m.get("verified_by", "")).strip():
+                    findings.append(f"Model `{mid}` in `ai-bom.json` is missing `verified_by` provenance")
         except Exception as exc:
             findings.append(f"Could not audit `docs/standards/ai-bom.json`: {exc}")
 
@@ -2786,7 +2791,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "trellis_search_knowledge",
-        "description": "Search Trellis standards, ADRs, specs, and RCAs using L2-normalized vectors + von Mises-Fisher (vMF) confidence (cosine + kappa), access-aware provenance filtering, compression, and anomaly detection.",
+        "description": "Search Trellis standards, ADRs, specs, and RCAs using pure-stdlib Okapi BM25 + sparse TF-IDF hybrid scoring, spherical cluster cohesion (kappa) diagnostics, access-aware provenance filtering, and deduplication.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2794,7 +2799,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "caller_clearance": {"type": "string", "enum": ["Public", "Internal", "Confidential", "Restricted"], "description": "Caller data-classification clearance for access-aware retrieval."},
                 "tenant": {"type": "string", "description": "Optional tenant scope filter."},
                 "top_k": {"type": "integer", "description": "Maximum number of chunks to return (default 5)."},
-                "deduplicate": {"type": "boolean", "description": "Compress near-duplicate chunks via cluster representatives."},
+                "mode": {"type": "string", "enum": ["hybrid", "bm25", "tfidf"], "description": "Retrieval scoring mode: hybrid (BM25 + TF-IDF, default), bm25, or tfidf."},
+                "deduplicate": {"type": "boolean", "description": "Compress near-duplicate chunks via cosine threshold."},
                 "rca_only": {"type": "boolean", "description": "Restrict search to historical RCA/debugging artifacts."},
             },
             "required": ["query"],

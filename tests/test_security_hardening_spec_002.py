@@ -880,13 +880,15 @@ class TestSpec002SecurityHardening(unittest.TestCase):
         model_ids = {m["id"] for m in models}
         self.assertIn("anthropic/claude-sonnet-5-5", model_ids)
         self.assertIn("anthropic/claude-opus-5-5", model_ids)
-        self.assertIn("gemini/gemini-2.5-pro", model_ids)
-        self.assertIn("openai/gpt-5", model_ids)
+        self.assertIn("gemini/gemini-4-carbon", model_ids)
+        self.assertIn("openai/gpt-6.2-astra", model_ids)
 
         for m in models:
             self.assertIn("last_verified", m, f"Model {m['id']} missing last_verified")
             self.assertIn("deprecation", m, f"Model {m['id']} missing deprecation field")
             self.assertIn("aliases", m, f"Model {m['id']} missing aliases field")
+            self.assertIn("source_url", m, f"Model {m['id']} missing source_url field")
+            self.assertIn("verified_by", m, f"Model {m['id']} missing verified_by field")
 
         # 2. Router dynamically loads from ai-bom.json
         catalog = load_aibom_catalog(workspace_root=REPO_ROOT)

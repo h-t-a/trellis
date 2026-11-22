@@ -351,15 +351,15 @@ class TestSpec001Upgrades(unittest.TestCase):
         )
         self.assertIn("Cloud API Allowed:** `True`", public["content"][0]["text"])
         self.assertIn("Fallback Chain", public["content"][0]["text"])
-        self.assertIn("perplexity/sonar-pro", public["content"][0]["text"])
-        self.assertIn("xai/grok-4", public["content"][0]["text"])
+        self.assertIn("perplexity/agent-api-medium", public["content"][0]["text"])
+        self.assertIn("xai/grok-4.7", public["content"][0]["text"])
 
         internal_research = tool_trellis_route_model(
             {"task_type": "research", "data_classification": "Internal", "tier": 2},
             workspace_root=REPO_ROOT,
         )
         self.assertNotIn("perplexity/", internal_research["content"][0]["text"])
-        self.assertIn("xai/grok-4", internal_research["content"][0]["text"])
+        self.assertIn("xai/grok-4.7", internal_research["content"][0]["text"])
 
     def test_req_trl_12_13_pipeline_gates_loop_detection_synthesize_and_a2a(self) -> None:
         """[REQ-TRL-12..13] Pipeline enforces Tier 2 gates, loop halt, cross-model review, synthesis divergence & A2A card."""

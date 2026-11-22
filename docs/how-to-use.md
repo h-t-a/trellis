@@ -55,11 +55,11 @@ This guide explains **how to use Trellis in daily work** and **which slash skill
      "deduplicate": true
    }
    ```
-   Returns top chunks ranked with von Mises-Fisher `(cosine, kappa)` confidence and blocks documents above your clearance level.
+   Returns top chunks ranked with pure-stdlib BM25 + sparse TF-IDF hybrid search (`mode`: `hybrid`, `bm25`, or `tfidf`) plus spherical cluster `kappa` diagnostics, blocking documents above your clearance level.
 2. **Pick the right AI model safely (`trellis_route_model` / `/pb-route`):**
-   - `data_classification="Public", task_type="research"` -> routes to `perplexity/sonar-pro`, `perplexity/sonar-reasoning-pro`, `gemini/gemini-2.5-pro`, `xai/grok-4`, `anthropic/claude-sonnet-4`.
+   - `data_classification="Public", task_type="research"` -> routes across `perplexity/agent-api-medium`, `perplexity/agent-api-fast`, `gemini/gemini-4-carbon`, `anthropic/claude-fable-5-2`, `xai/grok-4.7`, `openai/gpt-6.2-astra`, `anthropic/claude-sonnet-5-5`, with on-prem fallback.
    - `data_classification="Internal", task_type="research"` -> automatically strips live web-search endpoints (`perplexity/*`).
-   - `data_classification="Confidential"` or `"Restricted"` (or `tier=3`) -> blocks all external cloud APIs and routes strictly on-prem (`on_prem/qwen2.5:32b`, `on_prem/qwen2.5-coder:32b`, `on_prem/llama-3.3-70b-instruct`).
+   - `data_classification="Confidential"` or `"Restricted"` (or `tier=3`) -> blocks all external cloud APIs and routes strictly on-prem (`on_prem/qwen2.5:32b`, `on_prem/qwen2.5-coder:32b`, `on_prem/llama-3.3-70b-instruct` via vLLM `openai/`).
    - Pass `"emit_litellm_config": true` to export a ready-to-use LiteLLM proxy config.
 3. **Cross-check multiple AI answers (`trellis_synthesize` / `/pb-synthesize`):**
    Pass `prompt` and `responses: [{"model": "...", "answer": "...", "confidence": 0.85, "citations": [...]}]` to get an explicit **Agreements vs. Divergences** table instead of guessing or silent voting.

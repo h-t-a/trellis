@@ -1,62 +1,54 @@
-"""Tier- and data-classification-driven multi-AI model router + LiteLLM config generator ([REQ-TRL-11, REQ-TRL-28])."""
+"""Tier- and data-classification-driven multi-AI model router + LiteLLM config generator ([REQ-TRL-11, REQ-TRL-28, REQ-TRL-59])."""
 
 from __future__ import annotations
 
+import datetime
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from trellis_mcp.tools import PACKAGE_ROOT, _err, _ok, read_bundled_text
 
-_TASK_PRIORITIES: dict[str, list[str]] = {
-    "coding": [
-        "anthropic/claude-sonnet-5-5",
-        "openai/gpt-5-codex",
-        "xai/grok-4-fast",
-        "gemini/gemini-2.5-pro",
-        "mistral/codestral-latest",
-        "on_prem/qwen2.5-coder:32b",
-    ],
-    "review": [
-        "openai/gpt-5",
-        "anthropic/claude-opus-5-5",
-        "gemini/gemini-2.5-pro",
-        "xai/grok-4",
-        "mistral/mistral-large-latest",
-        "on_prem/llama-3.3-70b-instruct",
-    ],
-    "research": [
-        "perplexity/sonar-pro",
-        "perplexity/sonar-reasoning-pro",
-        "gemini/gemini-2.5-pro",
-        "xai/grok-4",
-        "anthropic/claude-sonnet-5-5",
-        "on_prem/qwen2.5:32b",
-    ],
-    "classify": [
-        "gemini/gemini-2.5-flash",
-        "anthropic/claude-haiku-5-5",
-        "xai/grok-4-fast",
-        "on_prem/qwen2.5:7b",
-    ],
-    "general": [
-        "anthropic/claude-sonnet-5-5",
-        "gemini/gemini-2.5-pro",
-        "openai/gpt-5",
-        "xai/grok-4",
-        "perplexity/sonar-pro",
-        "mistral/mistral-large-latest",
-        "on_prem/llama-3.3-70b-instruct",
-    ],
-}
+ROUTING_TASKS: tuple[str, ...] = ("coding", "review", "research", "classify", "general")
 
-_CATALOG_CACHE: dict[str, Any] = {}
+_CATALOG_CACHE: dict[tuple[str, str, float], dict[str, Any]] = {}
 
 
-def load_aibom_catalog(workspace_root: Path | None = None) -> dict[str, Any]:
-    """Load model catalog dynamically from docs/standards/ai-bom.json on disk or inside a .pyz archive ([REQ-TRL-28, REQ-TRL-51])."""
+def _parse_iso_date(raw: Any) -> datetime.date | None:
+    if not raw:
+        return None
+    try:
+        return datetime.date.fromisoformat(str(raw).strip()[:10])
+    except ValueError:
+        return None
+
+
+def _task_priority(model: dict[str, Any], task: str) -> int:
+    task_priorities = model.get("task_priorities")
+    if isinstance(task_priorities, dict) and task in task_priorities:
+        try:
+            return int(task_priorities[task])
+        except (TypeError, ValueError):
+            pass
+    try:
+        return int(model.get("priority", 50))
+    except (TypeError, ValueError):
+        return 50
+
+
+def load_aibom_catalog(
+    workspace_root: Path | None = None,
+    *,
+    today: datetime.date | None = None,
+) -> dict[str, Any]:
+    """Load model catalog dynamically from docs/standards/ai-bom.json on disk or inside a .pyz archive ([REQ-TRL-28, REQ-TRL-51, REQ-TRL-59])."""
     root = (workspace_root or PACKAGE_ROOT).resolve()
-    cache_key = str(root)
+    today_date = today or datetime.date.today()
+
+    aibom_disk = root / "docs" / "standards" / "ai-bom.json"
+    mtime = aibom_disk.stat().st_mtime if aibom_disk.is_file() else -1.0
+    cache_key = (str(root), today_date.isoformat(), mtime)
     if cache_key in _CATALOG_CACHE:
         return _CATALOG_CACHE[cache_key]
 
@@ -77,28 +69,33 @@ def load_aibom_catalog(workspace_root: Path | None = None) -> dict[str, Any]:
         except Exception:
             models = []
 
-    on_prem: dict[str, dict[str, str]] = {}
-    cloud_chains: dict[str, list[dict[str, str]]] = {
-        "research": [],
-        "coding": [],
-        "review": [],
-        "classify": [],
-        "general": [],
-    }
+    on_prem_ranked: dict[str, list[tuple[int, str, dict[str, str]]]] = {t: [] for t in ROUTING_TASKS}
+    cloud_ranked: dict[str, list[tuple[int, str, dict[str, str]]]] = {t: [] for t in ROUTING_TASKS}
     aliases: dict[str, str] = {}
     models_by_id: dict[str, dict[str, Any]] = {}
+    excluded_models: list[dict[str, str]] = []
 
     for m in models:
-        mid = m.get("id", "")
+        mid = str(m.get("id", "")).strip()
         if not mid:
             continue
-        models_by_id[mid] = m
-        provider = m.get("provider", "unknown")
-        deployment = m.get("deployment", "")
-        max_tier = str(m.get("max_data_tier", "internal")).strip().title()
-        tasks = [t.lower() for t in m.get("recommended_tasks", [])]
 
-        # Register alias lookups
+        if m.get("commercial_use") is not True:
+            excluded_models.append({"id": mid, "reason": "commercial_use_disabled"})
+            continue
+
+        dep_date = _parse_iso_date(m.get("deprecation"))
+        if dep_date is not None and dep_date <= today_date:
+            excluded_models.append({"id": mid, "reason": f"deprecated:{dep_date.isoformat()}"})
+            continue
+
+        models_by_id[mid] = m
+        provider = str(m.get("provider", "unknown"))
+        deployment = str(m.get("deployment", ""))
+        max_tier = str(m.get("max_data_tier", "internal")).strip().title()
+        tasks = [str(t).lower() for t in m.get("recommended_tasks", [])]
+
+        # Register alias lookups for active eligible models
         aliases[mid.lower()] = mid
         if "/" in mid:
             aliases[mid.split("/", 1)[1].lower()] = mid
@@ -106,50 +103,58 @@ def load_aibom_catalog(workspace_root: Path | None = None) -> dict[str, Any]:
             aliases[str(al).lower()] = mid
 
         if deployment == "on-prem":
-            for task in ("coding", "review", "research", "classify", "general"):
-                if task in tasks and task not in on_prem:
-                    on_prem[task] = {"model": mid, "provider": provider}
-        else:
-            for task in ("research", "coding", "review", "classify", "general"):
+            for task in ROUTING_TASKS:
                 if task in tasks:
-                    cloud_chains[task].append(
-                        {
-                            "model": mid,
-                            "provider": provider,
-                            "max_tier": max_tier,
-                        }
+                    prio = _task_priority(m, task)
+                    on_prem_ranked[task].append((prio, mid, {"model": mid, "provider": provider}))
+        else:
+            for task in ROUTING_TASKS:
+                if task in tasks:
+                    prio = _task_priority(m, task)
+                    cloud_ranked[task].append(
+                        (prio, mid, {"model": mid, "provider": provider, "max_tier": max_tier})
                     )
 
-    # Built-in fallbacks if on_prem catalog incomplete
-    fallback_on_prem = {
+    # Built-in fallbacks only if a workspace's custom ai-bom.json omits on-prem entries
+    fallback_on_prem: dict[str, dict[str, str]] = {
         "coding": {"model": "on_prem/qwen2.5-coder:32b", "provider": "ollama-on-prem"},
         "review": {"model": "on_prem/llama-3.3-70b-instruct", "provider": "vllm-on-prem"},
         "research": {"model": "on_prem/qwen2.5:32b", "provider": "ollama-on-prem"},
         "classify": {"model": "on_prem/qwen2.5:7b", "provider": "ollama-on-prem"},
         "general": {"model": "on_prem/mistral-nemo:12b", "provider": "ollama-on-prem"},
     }
-    for k, v in fallback_on_prem.items():
-        if k not in on_prem:
-            on_prem[k] = v
 
-    # Sort each cloud chain by task priorities, then append on-prem fallback
-    for task, chain in cloud_chains.items():
-        priority_list = _TASK_PRIORITIES.get(task, [])
-        def _sort_key(item: dict[str, str]) -> int:
-            m_id = item["model"]
-            try:
-                return priority_list.index(m_id)
-            except ValueError:
-                return 100
-        chain.sort(key=_sort_key)
-        if on_prem.get(task):
-            op = on_prem[task]
-            chain.append({"model": op["model"], "provider": op["provider"], "max_tier": "Restricted"})
+    on_prem_chains: dict[str, list[dict[str, str]]] = {}
+    on_prem: dict[str, dict[str, str]] = {}
+    cloud_chains: dict[str, list[dict[str, str]]] = {}
+
+    for task in ROUTING_TASKS:
+        on_prem_ranked[task].sort(key=lambda row: (row[0], row[1]))
+        op_items = [row[2] for row in on_prem_ranked[task]]
+        if not op_items:
+            op_items = [fallback_on_prem[task]]
+        on_prem_chains[task] = op_items
+        on_prem[task] = op_items[0]
+
+        cloud_ranked[task].sort(key=lambda row: (row[0], row[1]))
+        chain = [row[2] for row in cloud_ranked[task]]
+        # Append primary on-prem fallback at the tail of each cloud chain
+        op_primary = on_prem[task]
+        chain.append(
+            {
+                "model": op_primary["model"],
+                "provider": op_primary["provider"],
+                "max_tier": "Restricted",
+            }
+        )
+        cloud_chains[task] = chain
 
     result = {
-        "models": models,
+        "models": list(models_by_id.values()),
         "models_by_id": models_by_id,
+        "excluded_models": excluded_models,
         "on_prem": on_prem,
+        "on_prem_chains": on_prem_chains,
         "cloud_chains": cloud_chains,
         "aliases": aliases,
     }
@@ -174,6 +179,7 @@ def select_route(
     """Select primary model, fallback chain, and residency policy from Tier & Data Classification."""
     catalog = load_aibom_catalog(workspace_root)
     on_prem_catalog = catalog["on_prem"]
+    on_prem_chains = catalog["on_prem_chains"]
     cloud_fallback_chains = catalog["cloud_chains"]
 
     norm_task = task_type.strip().lower() if task_type else "general"
@@ -186,14 +192,14 @@ def select_route(
 
     on_prem_only = norm_class in ("Restricted", "Confidential") or norm_tier >= 3
     if on_prem_only:
-        primary = on_prem_catalog[norm_task]
-        fallbacks = [
-            primary,
-            on_prem_catalog["general"],
-        ]
-        # Deduplicate while preserving order
+        candidates = list(on_prem_chains.get(norm_task, [])) + list(on_prem_chains.get("general", []))
         seen: set[str] = set()
-        chain = [item for item in fallbacks if not (item["model"] in seen or seen.add(item["model"]))]
+        chain: list[dict[str, str]] = []
+        for item in candidates:
+            if item["model"] not in seen:
+                seen.add(item["model"])
+                chain.append(item)
+        primary = chain[0] if chain else on_prem_catalog[norm_task]
         reason = (
             f"Data classification `{norm_class}` / Tier `{norm_tier}` requires strict on-prem residency; "
             "external cloud APIs are blocked."
@@ -228,16 +234,29 @@ def select_route(
 
 
 def build_litellm_config(route: dict[str, Any]) -> dict[str, Any]:
-    """Build a LiteLLM-compatible router config dictionary for the selected route."""
+    """Build a LiteLLM-compatible router config dictionary for the selected route ([REQ-TRL-11, REQ-TRL-59])."""
     group_name = f"trellis-{route['task_type']}-{'onprem' if not route['cloud_allowed'] else 'resilient'}"
+    vllm_base = os.environ.get("TRELLIS_VLLM_API_BASE", "http://127.0.0.1:8000/v1")
+    ollama_base = os.environ.get("TRELLIS_OLLAMA_API_BASE", "http://127.0.0.1:11434")
+
     model_list = []
     for entry in route["fallback_chain"]:
-        api_base = "http://127.0.0.1:11434" if entry["model"].startswith("on_prem/") else None
-        litellm_params: dict[str, Any] = {
-            "model": entry["model"].replace("on_prem/", "ollama/"),
-        }
-        if api_base:
-            litellm_params["api_base"] = api_base
+        raw_model = str(entry["model"])
+        provider = str(entry.get("provider", ""))
+        if raw_model.startswith("on_prem/"):
+            bare_model = raw_model.split("/", 1)[1]
+            if provider == "vllm-on-prem":
+                litellm_params: dict[str, Any] = {
+                    "model": f"openai/{bare_model}",
+                    "api_base": vllm_base,
+                }
+            else:
+                litellm_params = {
+                    "model": f"ollama/{bare_model}",
+                    "api_base": ollama_base,
+                }
+        else:
+            litellm_params = {"model": raw_model}
         model_list.append({"model_name": group_name, "litellm_params": litellm_params})
     return {
         "model_list": model_list,
@@ -253,7 +272,7 @@ def build_litellm_config(route: dict[str, Any]) -> dict[str, Any]:
 def tool_trellis_route_model(
     args: dict[str, Any], workspace_root: Path | None = None
 ) -> dict[str, Any]:
-    """MCP tool implementing Tier/Classification-based Multi-AI routing ([REQ-TRL-11, REQ-TRL-28])."""
+    """MCP tool implementing Tier/Classification-based Multi-AI routing ([REQ-TRL-11, REQ-TRL-28, REQ-TRL-59])."""
     data_class = str(args.get("data_classification", "")).strip()
     if not data_class:
         return _err("`data_classification` is required for trellis_route_model.")
