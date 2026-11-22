@@ -2090,7 +2090,9 @@ class _InProcessHTTPResponse(io.BytesIO):
 
 def _dispatch_in_process(server: TrellisHTTPServer, req: Request | str) -> _InProcessHTTPResponse:
     if isinstance(req, str):
-        request_obj = Request(req, method="GET")
+        if not req.lower().startswith(("http://", "https://")):
+            raise ValueError(f"Unsupported URL scheme for in-process dispatch: {req!r}")
+        request_obj = Request(req, method="GET")  # noqa: S310 - scheme validated above to http/https
     else:
         request_obj = req
     full_url = request_obj.full_url

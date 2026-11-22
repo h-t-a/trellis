@@ -1104,17 +1104,25 @@ class TestSpec004V1Hardening(unittest.TestCase):
                     f"SHA-pinned action in {wf.name} should carry a trailing `# vX.Y.Z` version comment: {ref}",
                 )
 
-        # 2. Dependabot monitors github-actions weekly
+        # 2. Dependabot monitors github-actions weekly and groups github/codeql-action*
         dep_txt = dependabot_yml.read_text(encoding="utf-8")
         self.assertIn("github-actions", dep_txt)
         self.assertIn("weekly", dep_txt)
+        self.assertIn("groups:", dep_txt)
+        self.assertIn("github/codeql-action*", dep_txt)
 
-        # 3. CodeQL scans python with least-privilege permissions
+        # 3. CodeQL scans python with least-privilege permissions, identical init/analyze SHAs, and visibility-aware upload
         cq_txt = codeql_yml.read_text(encoding="utf-8")
         self.assertIn("security-events: write", cq_txt)
         self.assertIn("python", cq_txt)
         self.assertIn("github/codeql-action/init@", cq_txt)
         self.assertIn("github/codeql-action/analyze@", cq_txt)
+        init_shas = re.findall(r"github/codeql-action/init@([0-9a-f]{40})", cq_txt)
+        analyze_shas = re.findall(r"github/codeql-action/analyze@([0-9a-f]{40})", cq_txt)
+        self.assertEqual(len(init_shas), 1)
+        self.assertEqual(init_shas, analyze_shas, "CodeQL init and analyze actions must pin identical commit SHA")
+        self.assertIn("upload:", cq_txt)
+        self.assertIn("visibility == 'public'", cq_txt)
 
         # 4. pyproject.toml configures [tool.ruff] with E9, F, B, S and ci.yml runs ruff check without syntax-only narrow flag
         pyproj_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -1130,3 +1138,237 @@ class TestSpec004V1Hardening(unittest.TestCase):
         # 5. CI executes a functional isolated-tempdir .pyz smoke test for skill_route, route_model, and search_knowledge
         for tool_name in ("trellis_skill_route", "trellis_route_model", "trellis_search_knowledge"):
             self.assertIn(tool_name, ci_txt, f"CI .pyz smoke test must exercise {tool_name}")
+
+    def test_req_trl_58_59_retrieval_and_aibom_2026_router(self) -> None:
+        """[REQ-TRL-58..59] Honest retrieval (no fake numpy+vmf, per-cluster kappa, hybrid BM25+TF-IDF, 50+ held-out eval) and late-2026 data-driven AI-BOM/router."""
+        import trellis_mcp.knowledge as km
+        import trellis_mcp.router as rm
+        from tests.test_vmf_bm25_benchmark import run_standards_benchmark
+        from trellis_mcp.tools import tool_trellis_doctor
+
+        # --- [REQ-TRL-58] Honest retrieval, bug fixes, and 50+ held-out benchmark ---
+        km_src = (REPO_ROOT / "trellis_mcp" / "knowledge.py").read_text(encoding="utf-8")
+        self.assertNotIn("import numpy", km_src)
+        self.assertNotIn("numpy+vmf", km_src)
+        self.assertFalse(hasattr(km, "_np"), "Dead `_np` import should be removed from knowledge.py")
+
+        pyproj_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertNotIn("numpy>=", pyproj_txt)
+
+        # make_ollama_embedder must reject non-http(s) URL schemes (e.g. file:// SSRF defense, Ruff S310)
+        with self.assertRaises(ValueError):
+            km.make_ollama_embedder(base_url="file:///etc/passwd")(["probe"])
+
+        # Honest engine labels across hybrid, tfidf, and bm25 modes
+        for mode, expected_engine in (
+            ("hybrid", "stdlib-hybrid-bm25+tfidf"),
+            ("tfidf", "stdlib-tfidf+spherical"),
+            ("bm25", "stdlib-bm25"),
+        ):
+            res = km.tool_trellis_search_knowledge(
+                {"query": "definition of done testing standard", "caller_clearance": "Public", "mode": mode},
+                workspace_root=REPO_ROOT,
+            )
+            self.assertFalse(res.get("isError", False), f"Search failed for mode={mode}: {res}")
+            out = res["content"][0]["text"]
+            self.assertIn(expected_engine, out)
+            self.assertNotIn("numpy+vmf", out)
+
+        # find_similar_rcas must assign each hit's own cluster kappa (kappas[assignments[idx]]), not kappas[0]
+        with tempfile.TemporaryDirectory() as rca_tmp:
+            rca_root = Path(rca_tmp)
+            (rca_root / "docs" / "knowledge").mkdir(parents=True)
+            # Build two distinct RCA clusters: tight cluster A (3 near-identical docs) vs looser cluster B (2 varied docs)
+            # Both share anchor word "timeout" so symptom query retrieves both clusters.
+            rca_doc = "\n\n".join(
+                [
+                    "RCA symptom timeout postgres deadlock connection pool exhaustion retry loop failure error",
+                    "RCA symptom timeout postgres deadlock connection pool exhaustion retry loop failure alert",
+                    "RCA symptom timeout postgres deadlock connection pool exhaustion retry loop failure trace",
+                    "RCA symptom timeout redis sentinel failover cache stampede eviction latency spike warning",
+                    "RCA symptom timeout kafka consumer rebalance offset lag broker partition leader election",
+                ]
+            )
+            (rca_root / "docs" / "knowledge" / "rca-log.md").write_text(rca_doc, encoding="utf-8")
+            chunks = [c for c in km._collect_corpus_chunks(rca_root) if c.get("is_rca")]
+            vectors, _, dim = km._build_tfidf_vectors([c["text"] for c in chunks])
+            assignments, _, kappas = km.fit_vmf_clusters(vectors, dim, num_clusters=min(4, len(chunks)))
+            expected_by_id = {chunks[i]["id"]: kappas[assignments[i]] for i in range(len(chunks))}
+            self.assertGreater(len(set(kappas)), 1, "Fixture should produce distinct cluster kappas")
+
+            hits = km.find_similar_rcas(
+                "timeout postgres deadlock redis sentinel kafka rebalance",
+                workspace_root=rca_root,
+                top_k=5,
+            )
+            self.assertGreaterEqual(len(hits), 4)
+            for hit in hits:
+                self.assertEqual(
+                    hit["kappa"],
+                    expected_by_id[hit["id"]],
+                    f"Hit {hit['id']} reported wrong kappa {hit['kappa']} instead of {expected_by_id[hit['id']]}",
+                )
+
+        # Benchmark evaluates >= 50 held-out developer queries with source-file ground truth and BM25/TF-IDF/hybrid metrics
+        metrics = run_standards_benchmark(REPO_ROOT)
+        self.assertGreaterEqual(metrics["query_count"], 50)
+        self.assertEqual(metrics.get("ground_truth_mode"), "source_file_match")
+        self.assertGreaterEqual(len(metrics.get("covered_standards", [])), 15)
+        for key in ("vmf_mrr", "bm25_mrr", "hybrid_mrr"):
+            self.assertIn(key, metrics)
+            self.assertGreater(metrics[key], 0.40, f"{key} too low: {metrics[key]}")
+        for key in ("vmf_recall_at_3", "bm25_recall_at_3", "hybrid_recall_at_3"):
+            self.assertIn(key, metrics)
+            self.assertGreaterEqual(metrics[key], 0.50, f"{key} too low: {metrics[key]}")
+
+        # --- [REQ-TRL-59] Late-2026 Verified AI-BOM & Data-Driven Router ---
+        aibom_path = REPO_ROOT / "docs" / "standards" / "ai-bom.json"
+        aibom = json.loads(aibom_path.read_text(encoding="utf-8"))
+        models = aibom.get("models", [])
+        model_ids = {m["id"] for m in models}
+
+        required_2026 = {
+            "anthropic/claude-fable-5-2",
+            "anthropic/claude-opus-5-5",
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-haiku-5-5",
+            "openai/gpt-6.2-astra",
+            "openai/gpt-6.2-sol",
+            "gemini/gemini-4-carbon",
+            "gemini/gemini-4-neon",
+            "gemini/gemini-3.8-flash",
+            "xai/grok-4.7",
+            "mistral/mistral-large-latest",
+            "mistral/mistral-small-4",
+            "perplexity/agent-api-medium",
+        }
+        self.assertTrue(
+            required_2026.issubset(model_ids),
+            f"Missing verified late-2026 models: {sorted(required_2026 - model_ids)}",
+        )
+        for retired in ("openai/o3-mini", "gemini/gemini-2.5-pro", "gemini/gemini-2.5-flash", "perplexity/sonar-pro"):
+            self.assertNotIn(retired, model_ids, f"Retired model still in ai-bom.json: {retired}")
+
+        for m in models:
+            self.assertTrue(
+                str(m.get("source_url", "")).startswith("https://"),
+                f"Model {m['id']} missing valid https source_url",
+            )
+            self.assertTrue(str(m.get("verified_by", "")).strip(), f"Model {m['id']} missing verified_by")
+            self.assertEqual(m.get("last_verified"), "2026-11-22", f"Model {m['id']} stale last_verified")
+            self.assertIn("deprecation", m, f"Model {m['id']} missing deprecation key")
+
+        # Router must be data-driven (no hardcoded _TASK_PRIORITIES)
+        self.assertFalse(hasattr(rm, "_TASK_PRIORITIES"), "router.py should derive priorities from ai-bom.json")
+
+        # Every active commercial model supporting a task must appear in the route chain (zero dropped models)
+        for task in ("coding", "review", "research", "classify", "general"):
+            pub_route = rm.select_route(task_type=task, data_classification="Public", tier=1, workspace_root=REPO_ROOT)
+            pub_chain_ids = {item["model"] for item in pub_route["fallback_chain"]}
+            expected_cloud = {
+                m["id"]
+                for m in models
+                if m.get("deployment") != "on-prem"
+                and m.get("commercial_use") is True
+                and task in [t.lower() for t in m.get("recommended_tasks", [])]
+            }
+            self.assertTrue(
+                expected_cloud.issubset(pub_chain_ids),
+                f"Task `{task}` dropped cloud models: {sorted(expected_cloud - pub_chain_ids)}",
+            )
+
+            res_route = rm.select_route(task_type=task, data_classification="Restricted", tier=3, workspace_root=REPO_ROOT)
+            res_chain_ids = {item["model"] for item in res_route["fallback_chain"]}
+            expected_onprem = {
+                m["id"]
+                for m in models
+                if m.get("deployment") == "on-prem"
+                and m.get("commercial_use") is True
+                and task in [t.lower() for t in m.get("recommended_tasks", [])]
+            }
+            self.assertTrue(
+                expected_onprem.issubset(res_chain_ids),
+                f"Task `{task}` dropped on-prem models: {sorted(expected_onprem - res_chain_ids)}",
+            )
+
+        # build_litellm_config maps vllm-on-prem -> openai/ (port 8000/v1), NOT ollama/ (port 11434)
+        review_onprem = rm.select_route(
+            task_type="review", data_classification="Restricted", tier=3, workspace_root=REPO_ROOT
+        )
+        litellm_cfg = rm.build_litellm_config(review_onprem)
+        vllm_entries = [
+            e["litellm_params"]
+            for e in litellm_cfg["model_list"]
+            if "llama-3.3-70b-instruct" in e["litellm_params"]["model"]
+        ]
+        self.assertEqual(len(vllm_entries), 1)
+        self.assertTrue(
+            vllm_entries[0]["model"].startswith("openai/"),
+            f"vllm-on-prem should map to openai/, got {vllm_entries[0]}",
+        )
+        self.assertIn(":8000", vllm_entries[0].get("api_base", ""))
+        self.assertNotIn("ollama/", vllm_entries[0]["model"])
+
+        # Dynamic exclusion of deprecated and non-commercial models + doctor source_url/verified_by warning
+        with tempfile.TemporaryDirectory() as bom_tmp:
+            bom_ws = Path(bom_tmp)
+            (bom_ws / "docs" / "standards").mkdir(parents=True)
+            test_bom = {
+                "schema": "trellis-ai-bom/v1",
+                "models": [
+                    {
+                        "id": "vendor/active-good",
+                        "provider": "vendor",
+                        "deployment": "cloud-api",
+                        "license": "Commercial API",
+                        "commercial_use": True,
+                        "max_data_tier": "internal",
+                        "recommended_tasks": ["coding", "general"],
+                        "task_priorities": {"coding": 10, "general": 10},
+                        "last_verified": "2026-11-22",
+                        "verified_by": "Test Reviewer",
+                        "source_url": "https://example.test/models",
+                        "deprecation": None,
+                        "aliases": [],
+                    },
+                    {
+                        "id": "vendor/expired-model",
+                        "provider": "vendor",
+                        "deployment": "cloud-api",
+                        "license": "Commercial API",
+                        "commercial_use": True,
+                        "max_data_tier": "internal",
+                        "recommended_tasks": ["coding", "general"],
+                        "task_priorities": {"coding": 1, "general": 1},
+                        "last_verified": "2026-11-22",
+                        "verified_by": "Test Reviewer",
+                        "source_url": "https://example.test/models",
+                        "deprecation": "2025-01-01",
+                        "aliases": [],
+                    },
+                    {
+                        "id": "vendor/non-commercial",
+                        "provider": "vendor",
+                        "deployment": "cloud-api",
+                        "license": "CC-BY-NC",
+                        "commercial_use": False,
+                        "max_data_tier": "internal",
+                        "recommended_tasks": ["coding", "general"],
+                        "task_priorities": {"coding": 1, "general": 1},
+                        "last_verified": "2026-11-22",
+                        "deprecation": None,
+                        "aliases": [],
+                    },
+                ],
+            }
+            (bom_ws / "docs" / "standards" / "ai-bom.json").write_text(json.dumps(test_bom), encoding="utf-8")
+            route = rm.select_route(task_type="coding", data_classification="Internal", tier=2, workspace_root=bom_ws)
+            routed_ids = [item["model"] for item in route["fallback_chain"]]
+            self.assertIn("vendor/active-good", routed_ids)
+            self.assertNotIn("vendor/expired-model", routed_ids)
+            self.assertNotIn("vendor/non-commercial", routed_ids)
+
+            doc_res = tool_trellis_doctor({"workspace_path": str(bom_ws)})
+            doc_txt = doc_res["content"][0]["text"]
+            self.assertIn("source_url", doc_txt)
+            self.assertIn("verified_by", doc_txt)

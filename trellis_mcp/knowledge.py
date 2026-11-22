@@ -1,8 +1,10 @@
-"""Knowledge layer with L2-normalized vectors and von Mises-Fisher (vMF) directional statistics ([REQ-TRL-08..10, 14, 29]).
+"""Knowledge retrieval layer with pure-stdlib BM25 + sparse TF-IDF hybrid search and spherical cluster diagnostics ([REQ-TRL-08..10, 14, 29, 58]).
 
-Core operates with zero external dependencies using sparse TF-IDF unit vectors and spherical clustering.
-Optional `numpy` (via `trellis-mcp[knowledge]`) or a pluggable `embedder` callable accelerates dense vMF EM.
-Security decisions always combine directional scores with provenance, clearance, and content policy.
+Core operates with zero external dependencies using Okapi BM25 lexical scoring, L2-normalized sparse
+TF-IDF cosine similarity, and spherical k-means / von Mises-Fisher (vMF) cluster concentration (`kappa`)
+as a cohesion and behavioral-drift diagnostic. On the standards corpus, sparse TF-IDF cosine performs on
+par with Okapi BM25; dense semantic embeddings require a pluggable `embedder` callable (e.g., local Ollama).
+Security decisions always combine retrieval scores with provenance, clearance, and content policy.
 Note on security boundaries: prompt injection filters are heuristic best-effort regex defenses ([REQ-TRL-29]),
 not an absolute security boundary.
 """
@@ -14,16 +16,12 @@ import json
 import math
 import re
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 from urllib.request import Request, urlopen
 
 from trellis_mcp.tools import PACKAGE_ROOT, _err, _ok, _scan_redaction_violations, wrap_untrusted_context
-
-try:  # Optional acceleration via `trellis-mcp[knowledge]`
-    import numpy as _np
-except ImportError:  # pragma: no cover - stdlib fallback tested by default
-    _np = None
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]{2,}")
 _CLEARANCE_RANK: dict[str, int] = {
@@ -52,16 +50,20 @@ def make_ollama_embedder(
     timeout_sec: float = 10.0,
 ) -> Callable[[list[str]], list[list[float]]]:
     """Return a pluggable local Ollama `/api/embed` callable for dense embeddings."""
+    clean_base = base_url.strip().rstrip("/")
+    if not clean_base.lower().startswith(("http://", "https://")):
+        raise ValueError(f"Ollama base_url must use http:// or https:// scheme, got: {base_url!r}")
+    endpoint = f"{clean_base}/api/embed"
 
     def _embed(texts: list[str]) -> list[list[float]]:
         payload = json.dumps({"model": model, "input": texts}).encode("utf-8")
-        req = Request(
-            f"{base_url.rstrip('/')}/api/embed",
+        req = Request(  # noqa: S310 - scheme strictly validated above to http/https
+            endpoint,
             data=payload,
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urlopen(req, timeout=timeout_sec) as resp:  # noqa: S310 - local/configured endpoint
+        with urlopen(req, timeout=timeout_sec) as resp:  # noqa: S310 - scheme strictly validated above
             data = json.loads(resp.read().decode("utf-8"))
         return [list(map(float, vec)) for vec in (data.get("embeddings") or [])]
 
@@ -255,6 +257,69 @@ def _vectorize_query(text: str, idf: dict[str, float]) -> dict[str, float]:
     return _normalize_sparse(weighted)
 
 
+class BM25Scorer:
+    """Pure-stdlib Okapi BM25 lexical scorer for hybrid knowledge retrieval ([REQ-TRL-29, REQ-TRL-58])."""
+
+    def __init__(self, texts: list[str], k1: float = 1.5, b: float = 0.75) -> None:
+        self.k1 = k1
+        self.b = b
+        self.corpus_size = len(texts)
+        self.doc_tf: list[Counter[str]] = []
+        self.doc_lens: list[int] = []
+        self.df: dict[str, int] = {}
+
+        for text in texts:
+            tokens = _tokenize(text)
+            counts = Counter(tokens)
+            self.doc_tf.append(counts)
+            self.doc_lens.append(len(tokens))
+            for term in counts:
+                self.df[term] = self.df.get(term, 0) + 1
+
+        self.avg_doc_len = sum(self.doc_lens) / max(1, self.corpus_size)
+        self.idf: dict[str, float] = {
+            term: math.log(((self.corpus_size - freq + 0.5) / (freq + 0.5)) + 1.0)
+            for term, freq in self.df.items()
+        }
+
+    def score(self, query: str) -> list[float]:
+        q_tokens = _tokenize(query)
+        scores = [0.0] * self.corpus_size
+        denom_base = max(1.0, self.avg_doc_len)
+        for term in q_tokens:
+            term_idf = self.idf.get(term)
+            if term_idf is None:
+                continue
+            for doc_idx, counts in enumerate(self.doc_tf):
+                tf = counts.get(term, 0)
+                if tf == 0:
+                    continue
+                doc_len = self.doc_lens[doc_idx]
+                numerator = tf * (self.k1 + 1.0)
+                denominator = tf + self.k1 * (1.0 - self.b + self.b * (doc_len / denom_base))
+                scores[doc_idx] += term_idf * (numerator / denominator)
+        return scores
+
+
+def combine_hybrid_scores(
+    bm25_scores: list[float],
+    tfidf_scores: list[float],
+    alpha: float = 0.5,
+) -> list[float]:
+    """Blend max-normalized Okapi BM25 and sparse TF-IDF cosine scores ([REQ-TRL-58])."""
+    n = min(len(bm25_scores), len(tfidf_scores))
+    if n == 0:
+        return []
+    max_b = max(bm25_scores[:n], default=0.0)
+    max_t = max(tfidf_scores[:n], default=0.0)
+    out: list[float] = []
+    for idx in range(n):
+        norm_b = (bm25_scores[idx] / max_b) if max_b > 1e-12 else 0.0
+        norm_t = (tfidf_scores[idx] / max_t) if max_t > 1e-12 else 0.0
+        out.append(alpha * norm_b + (1.0 - alpha) * norm_t)
+    return out
+
+
 def fit_vmf_clusters(
     vectors: list[dict[str, float]], dim: int, num_clusters: int = 6, iters: int = 8
 ) -> tuple[list[int], list[dict[str, float]], list[float]]:
@@ -320,23 +385,25 @@ def _confidence_tier(cosine: float, kappa: float) -> str:
 def find_similar_rcas(
     symptom: str, workspace_root: Path | None = None, top_k: int = 3
 ) -> list[dict[str, Any]]:
-    """Return prior RCA-related chunks matching `symptom` for RCA deduplication ([REQ-TRL-10])."""
+    """Return prior RCA-related chunks matching `symptom` for RCA deduplication ([REQ-TRL-10, REQ-TRL-58])."""
     chunks = [c for c in _collect_corpus_chunks(workspace_root) if c.get("is_rca")]
     if not chunks or not symptom.strip():
         return []
     vectors, idf, dim = _build_tfidf_vectors([c["text"] for c in chunks])
-    _, _, kappas = fit_vmf_clusters(vectors, dim, num_clusters=min(4, len(chunks)))
+    assignments, _, kappas = fit_vmf_clusters(vectors, dim, num_clusters=min(4, len(chunks)))
     q_vec = _vectorize_query(symptom, idf)
     hits: list[dict[str, Any]] = []
     for idx, chunk in enumerate(chunks):
         sim = _cosine_sparse(q_vec, vectors[idx])
         if sim >= 0.12:
+            cluster_id = assignments[idx] if idx < len(assignments) else 0
+            kappa = kappas[cluster_id] if cluster_id < len(kappas) else 0.0
             hits.append(
                 {
                     "id": chunk["id"],
                     "source": chunk["source"],
                     "cosine": round(sim, 3),
-                    "kappa": kappas[0] if kappas else 0.0,
+                    "kappa": kappa,
                     "excerpt": chunk["text"][:180].replace("\n", " "),
                 }
             )
@@ -434,10 +501,17 @@ def canary_evaluate(
     }
 
 
+_ENGINE_LABELS: dict[str, str] = {
+    "hybrid": "stdlib-hybrid-bm25+tfidf",
+    "tfidf": "stdlib-tfidf+spherical",
+    "bm25": "stdlib-bm25",
+}
+
+
 def tool_trellis_search_knowledge(
     args: dict[str, Any], workspace_root: Path | None = None
 ) -> dict[str, Any]:
-    """Search workspace knowledge with vMF confidence, access-aware filter, and optional compression ([REQ-TRL-08..10])."""
+    """Search workspace knowledge with BM25/TF-IDF scoring, spherical cluster diagnostics, and clearance filtering ([REQ-TRL-08..10, 58])."""
     query = str(args.get("query", "")).strip()
     if not query:
         return _err("`query` is required for trellis_search_knowledge.")
@@ -453,6 +527,10 @@ def tool_trellis_search_knowledge(
     top_k = max(1, min(int(args.get("top_k", 5)), 20))
     deduplicate = bool(args.get("deduplicate", False))
     rca_only = bool(args.get("rca_only", False))
+    mode = str(args.get("mode", "hybrid")).strip().lower()
+    if mode not in _ENGINE_LABELS:
+        mode = "hybrid"
+    engine_label = _ENGINE_LABELS[mode]
 
     all_chunks = _collect_corpus_chunks(workspace_root)
     authorized = [
@@ -463,50 +541,67 @@ def tool_trellis_search_knowledge(
         and (not rca_only or c.get("is_rca"))
     ]
     if not authorized:
-        return _ok("# Trellis vMF Knowledge Search\n\n- No authorized chunks matched the current clearance/filter.")
+        return _ok("# Trellis Knowledge Search\n\n- No authorized chunks matched the current clearance/filter.")
 
-    vectors, idf, dim = _build_tfidf_vectors([c["text"] for c in authorized])
+    doc_texts = [c["text"] for c in authorized]
+    vectors, idf, dim = _build_tfidf_vectors(doc_texts)
     assignments, _, kappas = fit_vmf_clusters(vectors, dim)
     q_vec = _vectorize_query(query, idf)
+    tfidf_scores = [_cosine_sparse(q_vec, vec) for vec in vectors]
 
-    scored: list[tuple[float, int, dict[str, Any], dict[str, float]]] = []
+    if mode in ("hybrid", "bm25"):
+        bm25_scores = BM25Scorer(doc_texts).score(query)
+    else:
+        bm25_scores = [0.0] * len(authorized)
+
+    if mode == "hybrid":
+        rank_scores = combine_hybrid_scores(bm25_scores, tfidf_scores)
+    elif mode == "bm25":
+        rank_scores = bm25_scores
+    else:
+        rank_scores = tfidf_scores
+
+    scored: list[tuple[float, float, float, int, dict[str, Any], dict[str, float]]] = []
     for idx, chunk in enumerate(authorized):
-        sim = _cosine_sparse(q_vec, vectors[idx])
-        if sim > 0.0:
-            scored.append((sim, assignments[idx], chunk, vectors[idx]))
+        r_score = rank_scores[idx]
+        if r_score > 0.0:
+            scored.append((r_score, tfidf_scores[idx], bm25_scores[idx], assignments[idx], chunk, vectors[idx]))
     scored.sort(key=lambda row: row[0], reverse=True)
 
-    selected: list[tuple[float, int, dict[str, Any]]] = []
+    selected: list[tuple[float, float, float, int, dict[str, Any]]] = []
     seen_vectors: list[dict[str, float]] = []
-    for sim, cluster_id, chunk, vec in scored:
+    for r_score, sim, bm25_val, cluster_id, chunk, vec in scored:
         if deduplicate and any(_cosine_sparse(vec, prev) >= 0.80 for prev in seen_vectors):
             continue
-        selected.append((sim, cluster_id, chunk))
+        selected.append((r_score, sim, bm25_val, cluster_id, chunk))
         seen_vectors.append(vec)
         if len(selected) >= top_k:
             break
 
     lines = [
-        "# Trellis vMF Knowledge Search (`[REQ-TRL-08]`)",
+        "# Trellis Knowledge Search (`[REQ-TRL-08, REQ-TRL-58]`)",
         "",
         f"- **Query:** `{query}`",
-        f"- **Caller Clearance:** `{clearance.title()}` | **Tenant:** `{tenant}` | **Engine:** `{'numpy+vmf' if _np is not None else 'stdlib-tfidf+vmf'}`",
+        f"- **Caller Clearance:** `{clearance.title()}` | **Tenant:** `{tenant}` | **Engine:** `{engine_label}`",
         f"- **Deduplicated / Compressed:** `{deduplicate}` | **Authorized Corpus Chunks:** `{len(authorized)}`",
         "",
     ]
     if not selected:
-        lines.append("- No relevant chunks found above zero cosine similarity.")
+        lines.append("- No relevant chunks found above zero relevance score.")
         return _ok("\n".join(lines))
 
-    for rank, (sim, cluster_id, chunk) in enumerate(selected, start=1):
+    for rank, (r_score, sim, bm25_val, cluster_id, chunk) in enumerate(selected, start=1):
         kappa = kappas[cluster_id] if cluster_id < len(kappas) else 0.0
         conf = _confidence_tier(sim, kappa)
         snippet = chunk["text"].replace("\n", " ")[:240]
         if not chunk.get("trusted", True):
             snippet = wrap_untrusted_context(snippet, source=str(chunk["source"]))
-        lines.append(
-            f"### {rank}. `{chunk['id']}` (cosine=`{sim:.3f}`, kappa=`{kappa:.2f}`, confidence=`{conf}`)"
+        score_detail = (
+            f"score=`{r_score:.3f}`, cosine=`{sim:.3f}`, bm25=`{bm25_val:.2f}`, kappa=`{kappa:.2f}`, confidence=`{conf}`"
+            if mode in ("hybrid", "bm25")
+            else f"cosine=`{sim:.3f}`, kappa=`{kappa:.2f}`, confidence=`{conf}`"
         )
+        lines.append(f"### {rank}. `{chunk['id']}` ({score_detail})")
         lines.append(f"- **Access:** `{chunk['access_level']}` | **Source:** `{chunk['source']}`")
         lines.append(f"- **Excerpt:** {snippet}")
         lines.append("")

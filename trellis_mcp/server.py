@@ -115,7 +115,7 @@ PROMPT_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "pb-knowledge",
-        "description": "Run vMF semantic search across Trellis standards and RCAs with kappa confidence and access filter.",
+        "description": "Run pure-stdlib BM25 + sparse TF-IDF hybrid search across Trellis standards and RCAs with cluster kappa diagnostics and clearance filter.",
         "arguments": [
             {"name": "query", "description": "Search query", "required": True}
         ],

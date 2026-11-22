@@ -3,7 +3,7 @@
 **Version:** `v0.1.0` (`SPEC-001` + `SPEC-002` Public OSS Hardening + `SPEC-003` Modular Skill Packs)  
 **Primary Tools Supported:** **Antigravity IDE**, **Claude Code**, **VS Code**, **JetBrains**, **Cursor**, and **Windsurf** (via `--emit-config`)  
 **Canonical Source of Truth:** [`docs/standards/`](./docs/standards/) & [`docs/specs/001-secure-multi-ai-trellis.md`](./docs/specs/001-secure-multi-ai-trellis.md)  
-**Zero-Dependency MCP Server & Installer:** [`trellis_mcp/`](./trellis_mcp/) (`python -m trellis_mcp`, optional `[knowledge]` extra for `numpy`)
+**Zero-Dependency MCP Server & Installer:** [`trellis_mcp/`](./trellis_mcp/) (`python -m trellis_mcp`, pure Python 3.9+ stdlib with optional pluggable Ollama embeddings)
 
 ---
 
@@ -30,7 +30,7 @@ trellis/
 ├── SECURITY.md                      # Vulnerability reporting and security expectations
 ├── CLAUDE.md                        # < 200 lines; imports standards via @docs/standards/...
 ├── GEMINI.md                        # Workspace entrypoint for Antigravity IDE
-├── pyproject.toml                   # Stdlib-only package + optional [knowledge] numpy extra
+├── pyproject.toml                   # Pure stdlib Python >=3.9 package (zero runtime dependencies)
 ├── .mcp.json                        # Shared workspace MCP server configuration
 ├── .gitignore                       # Ignores CLAUDE.local.md, settings.local.json, .env, .trellis_keys.json, .trellis-audit.jsonl
 ├── .env.example                     # Safe environment variable placeholders
@@ -44,7 +44,7 @@ trellis/
 │   ├── editors.py                   # MCP config generator for VS Code, JetBrains, Cursor, Windsurf & Claude Code
 │   ├── tools.py                     # Core governance tools, skill linter, skill router, Tier 3 RE auth gate & redaction guards
 │   ├── audit.py                     # Redacted JSONL request/tool audit logger (TrellisAuditLogger)
-│   ├── knowledge.py                 # vMF hyperspherical search, (cosine, kappa) confidence, anomaly gate, drift, Canary, RCA dedup
+│   ├── knowledge.py                 # Pure-stdlib BM25 + sparse TF-IDF hybrid search, spherical cluster diagnostics (kappa), anomaly gate, drift, Canary, RCA dedup
 │   ├── router.py                    # Tier & data-classification multi-AI model router + LiteLLM config generator
 │   ├── pipeline.py                  # pb-pipeline state machine, loop detection, trellis_synthesize & A2A agent card
 │   └── installer.py                 # Pack-aware workspace sync, global installer (--packs), remote installer & .pyz builder
@@ -60,7 +60,7 @@ trellis/
 │   ├── test_spec_001_upgrades.py    # SPEC-001 hardening, vMF, router, pipeline, synthesis & skill sync tests ([REQ-TRL-01..16])
 │   ├── test_security_hardening_spec_002.py # SPEC-002 write isolation, path containment, deploy key, TLS & CI tests ([REQ-TRL-17..30])
 │   ├── test_skill_architecture.py   # SPEC-003 pack index, doctor linter, router & pack sync tests ([REQ-TRL-31..33])
-│   ├── test_vmf_bm25_benchmark.py   # Retrieval benchmark suite: vMF hyperspherical vs Okapi BM25 ([REQ-TRL-29])
+│   ├── test_vmf_bm25_benchmark.py   # Held-out 55-query retrieval benchmark: Okapi BM25 vs sparse TF-IDF cosine vs hybrid ([REQ-TRL-29, REQ-TRL-58])
 │   └── skill_evals/                 # Golden routing, schema & gate evaluations for data/security/network/reverse packs ([REQ-TRL-34..45])
 ├── .agents/                         # Antigravity IDE configuration
 │   ├── mcp_config.json              # Workspace MCP configuration for Antigravity IDE
@@ -116,7 +116,7 @@ trellis/
 | :--- | :--- | :--- |
 | `trellis_get_standard` | `[REQ-MCP-02]`, `[REQ-P3-03]` | Returns any authoritative standard from `docs/standards/` (including historical versions) or template from `templates/`. |
 | `trellis_budget` | `[REQ-MCP-02]` (`F03`) | Classifies task cost (`Class S`, `Class M`, `Class L`) and auto-upgrades 1-file Tier 2/3 changes (`auth`, `sql`, `schema`, `ledger`, `security`) to `Class M`. |
-| `trellis_rca` | `[REQ-MCP-02]` (`F04`, `F10`), `[REQ-TRL-10]` | Runs the 9-step Fast RCA sequence, blocks unredacted secrets/PANs/PII, and surfaces `Similar Prior RCAs` via vMF search. |
+| `trellis_rca` | `[REQ-MCP-02]` (`F04`, `F10`), `[REQ-TRL-10]` | Runs the 9-step Fast RCA sequence, blocks unredacted secrets/PANs/PII, and surfaces `Similar Prior RCAs` via TF-IDF cosine & cluster diagnostics. |
 | `trellis_spec` | `[REQ-MCP-02]` (`F12`) | Generates requirement-traceable `[REQ-NNN-XX]` specs (`Class M` 4-section Micro-Spec or `Class L` 10-section Full Spec). |
 | `trellis_enhance` | `[REQ-MCP-02]` (`F10`) | Computes Little's Law concurrency ($\text{VUs} = \text{TPS} \times (R + Z)$), CPU/Memory Big-O, and I/O round-trip complexity. |
 | `trellis_handoff` | `[REQ-MCP-02]` | Generates a compact ($\le 25$-line) session state handoff packet before `/clear` or context split. |
@@ -128,7 +128,7 @@ trellis/
 | `trellis_mcp_registry` | `[REQ-P2-04]` | Enforces `docs/standards/approved-mcp-servers.json`, least-privilege DB flags, and transport safety. |
 | `trellis_verify` | `[REQ-P3-05]` | Verifies a standard's SHA-256 hash and optional HMAC-SHA256 provenance signature. |
 | `trellis_analytics` | `[REQ-P3-04]` | Reports token usage, estimated cost, and quota utilization from `.trellis_usage.json`. |
-| `trellis_search_knowledge` | `[REQ-TRL-08..09]`, `[REQ-TRL-14]` | Performs vMF hyperspherical search with `(cosine, kappa)` confidence, clearance-level filtering, compression, and anomaly gating. |
+| `trellis_search_knowledge` | `[REQ-TRL-08..09]`, `[REQ-TRL-14]`, `[REQ-TRL-58]` | Performs pure-stdlib BM25 + sparse TF-IDF hybrid search (`hybrid`/`bm25`/`tfidf`) with spherical cluster `kappa` diagnostics (on par with Okapi BM25 on the 55-query standards benchmark), clearance filtering, deduplication, and anomaly gating. |
 | `trellis_route_model` | `[REQ-TRL-11]` | Selects legally usable cloud vs strict on-prem open-weight models by tier & data classification (and emits LiteLLM config). |
 | `trellis_pipeline` | `[REQ-TRL-12]` | Enforces stage transitions (`discover` -> `done`), Tier 2 human approval gates, 3-strike loop halts, and cross-model reviewer separation. |
 | `trellis_synthesize` | `[REQ-TRL-13]` | Compares multi-AI responses into explicit **Agreements** and **Divergences** without silent majority voting. |
@@ -184,9 +184,9 @@ See the full workflow & JSON/CLI examples in **[How to Use Trellis (`docs/how-to
 
 Every model configured in [`docs/standards/ai-bom.json`](./docs/standards/ai-bom.json) and [`trellis_mcp/router.py`](./trellis_mcp/router.py) carries commercial API rights or permissive/commercial open-weight licensing (`non-commercial`, `research-only`, `CC-BY-NC`, and `AGPL-without-exception` are excluded):
 
-- **`Public` (Commercial Cloud + Web Grounding):** `perplexity/sonar-pro`, `perplexity/sonar-reasoning-pro`, `perplexity/sonar`, `xai/grok-4`, `xai/grok-4-fast`, `xai/grok-3`, `gemini/gemini-2.5-pro`, `gemini/gemini-2.5-flash`, `anthropic/claude-sonnet-5-5`, `anthropic/claude-opus-5-5`, `openai/gpt-5`, `openai/gpt-5-codex`, `mistral/mistral-large-latest`
+- **`Public` (Commercial Cloud + Web Grounding):** `perplexity/agent-api-medium`, `perplexity/agent-api-fast` (Perplexity Agent API replacing legacy Sonar chat models), `anthropic/claude-fable-5-2`, `anthropic/claude-opus-5-5`, `anthropic/claude-sonnet-5-5`, `anthropic/claude-haiku-5-5`, `openai/gpt-6.2-astra`, `openai/gpt-6.2-sol`, `openai/gpt-6.1-luna`, `gemini/gemini-4-carbon`, `gemini/gemini-4-neon`, `gemini/gemini-4-hydrogen`, `gemini/gemini-3.8-flash`, `xai/grok-4.7`, `mistral/mistral-large-latest`, `mistral/mistral-small-4`, `mistral/codestral-latest`
 - **`Internal` (Commercial Non-Search Cloud):** Excludes live web-search endpoints (`perplexity/*`) automatically while routing across `anthropic/*`, `openai/*`, `gemini/*`, `xai/*`, `mistral/*` with on-prem fallbacks.
-- **`Confidential` / `Restricted` / `Tier >= 3` (Strict On-Prem Only):** Blocks all cloud APIs and routes exclusively to commercial open-weight local models (`on_prem/qwen2.5-coder:32b`, `on_prem/qwen2.5:32b`, `on_prem/qwen2.5:7b`, `on_prem/mistral-nemo:12b`, `on_prem/nomic-embed-text` under **Apache-2.0**, and `on_prem/llama-3.3-70b-instruct` under **Meta Llama 3.3 Community License**).
+- **`Confidential` / `Restricted` / `Tier >= 3` (Strict On-Prem Only):** Blocks all cloud APIs and routes exclusively to commercial open-weight local models (`on_prem/qwen2.5-coder:32b`, `on_prem/qwen2.5:32b`, `on_prem/qwen2.5:7b`, `on_prem/mistral-nemo:12b`, `on_prem/nomic-embed-text` under **Apache-2.0**, and `on_prem/llama-3.3-70b-instruct` served via OpenAI-compatible vLLM under **Meta Llama 3.3 Community License**). Every entry carries `source_url`, `verified_by`, `last_verified`, and `deprecation` metadata audited by `trellis_doctor`.
 
 ---
 
@@ -209,7 +209,7 @@ python -m trellis_mcp --usage-report --budget-tokens 2000000
 
 - **Editors:** Generate MCP configs for VS Code, JetBrains, Cursor, Windsurf, or Claude with `--emit-config` (see [IDE Integration Matrix](./docs/integrations/ide-matrix.md)).
 - **Key dashboard:** Browse to `http://<host>:<port>/admin/dashboard` and sign in with an admin key (exchanged for a 15-minute `HttpOnly`, `SameSite=Strict`, CSRF-protected session cookie).
-- **Optional vectorized retrieval extra:** Core `trellis-mcp` runs on pure Python stdlib; install `pip install -e ".[knowledge]"` if you want optional NumPy acceleration.
+- **Optional dense embeddings:** Core `trellis-mcp` runs on pure Python stdlib (BM25 + sparse TF-IDF hybrid search performs on par with Okapi BM25 on the 55-query standards benchmark); pass `make_ollama_embedder()` if you want dense local Ollama embeddings.
 
 ### Mode B: Private VM HTTP Server, Single-File `.pyz` Deploy & Key Operations
 See the full [Deployment & Release Progress Guide (`docs/deployment-guide.md`)](./docs/deployment-guide.md) for the Windows/Linux VM bootstrap (`scripts/setup-vm-once.ps1`) and recurring 5-step deploy workflow (`scripts/build-and-deploy.ps1`).

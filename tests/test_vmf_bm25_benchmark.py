@@ -1,250 +1,360 @@
-"""vMF Hyperspherical Vector vs BM25 Baseline Retrieval Benchmark ([REQ-TRL-29]).
+"""Held-Out Retrieval Benchmark: Okapi BM25 vs Sparse TF-IDF Cosine (vMF) vs Hybrid ([REQ-TRL-29, REQ-TRL-58]).
 
-Evaluates retrieval precision, Mean Reciprocal Rank (MRR), and Recall@K across the
-canonical Trellis engineering standards corpus without external dependencies.
+Evaluates Mean Reciprocal Rank (MRR) and Recall@3 across 55 realistic developer questions covering
+all 16 canonical Trellis standards, using strict source-file ground truth (never text substring
+matching). Honestly reports side-by-side metrics for BM25, sparse TF-IDF cosine, and BM25+TF-IDF hybrid.
 """
 
 from __future__ import annotations
 
-import math
 import unittest
 from pathlib import Path
 from typing import Any
 
 from trellis_mcp.knowledge import (
+    BM25Scorer,
     _build_tfidf_vectors,
     _collect_corpus_chunks,
     _cosine_sparse,
-    _tokenize,
     _vectorize_query,
+    combine_hybrid_scores,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# Backward-compatible export name for callers importing BM25Index
+BM25Index = BM25Scorer
 
-class BM25Index:
-    """Standard Okapi BM25 implementation for lexical keyword search benchmark ([REQ-TRL-29])."""
-
-    def __init__(self, corpus: list[str], k1: float = 1.5, b: float = 0.75) -> None:
-        self.k1 = k1
-        self.b = b
-        self.corpus_size = len(corpus)
-        self.doc_tokens: list[list[str]] = [_tokenize(doc) for doc in corpus]
-        self.doc_lens: list[int] = [len(tokens) for tokens in self.doc_tokens]
-        self.avg_doc_len = sum(self.doc_lens) / max(1, self.corpus_size)
-
-        # Document frequencies
-        self.df: dict[str, int] = {}
-        for tokens in self.doc_tokens:
-            for term in set(tokens):
-                self.df[term] = self.df.get(term, 0) + 1
-
-        # Inverse document frequency
-        self.idf: dict[str, float] = {}
-        for term, freq in self.df.items():
-            self.idf[term] = math.log(((self.corpus_size - freq + 0.5) / (freq + 0.5)) + 1.0)
-
-    def score(self, query: str) -> list[float]:
-        q_tokens = _tokenize(query)
-        scores = [0.0] * self.corpus_size
-        for term in q_tokens:
-            if term not in self.idf:
-                continue
-            term_idf = self.idf[term]
-            for doc_idx, tokens in enumerate(self.doc_tokens):
-                tf = tokens.count(term)
-                if tf == 0:
-                    continue
-                doc_len = self.doc_lens[doc_idx]
-                numerator = tf * (self.k1 + 1.0)
-                denominator = tf + self.k1 * (1.0 - self.b + self.b * (doc_len / max(1.0, self.avg_doc_len)))
-                scores[doc_idx] += term_idf * (numerator / denominator)
-        return scores
-
-
-# Benchmark question set targeting canonical standards
+# 55 held-out developer queries mapped strictly to expected canonical standard source filename(s)
 BENCHMARK_QUERIES: list[dict[str, Any]] = [
+    # testing-standard.md (4)
     {
-        "query": "Root-cause analysis 9-step workflow and PII redaction",
-        "target_keywords": ["rca-playbook", "rca"],
+        "query": "how should we structure red green test driven development with requirement IDs",
+        "expected_sources": ["testing-standard.md"],
     },
     {
-        "query": "Story-level Definition of Done and testing gates",
-        "target_keywords": ["definition-of-done", "dod"],
+        "query": "is an AI assistant allowed to skip or disable a broken unit test to make CI pass",
+        "expected_sources": ["testing-standard.md", "definition-of-done.md"],
     },
     {
-        "query": "Little's Law concurrency and SLA latency percentiles",
-        "target_keywords": ["performance-sla", "complexity-and-performance"],
+        "query": "what unit integration and end to end testing layers are expected before merge",
+        "expected_sources": ["testing-standard.md"],
     },
     {
-        "query": "Zero secrets policy and API key handling",
-        "target_keywords": ["security-baseline"],
+        "query": "how should deterministic test fixtures and flaky test retries be governed",
+        "expected_sources": ["testing-standard.md"],
+    },
+    # performance-sla.md (4)
+    {
+        "query": "how many virtual users do we need for 100 transactions per second with think time",
+        "expected_sources": ["performance-sla.md", "complexity-and-performance.md"],
     },
     {
-        "query": "AI boundary Tier 1 Tier 2 Tier 3 autonomy boundaries",
-        "target_keywords": ["ai-boundary"],
+        "query": "what p95 and p99 latency targets apply for API endpoints under load",
+        "expected_sources": ["performance-sla.md"],
     },
     {
-        "query": "Conventional Commits format and commit message rules",
-        "target_keywords": ["git-convention"],
+        "query": "how long should a sustained soak load test run to verify stability",
+        "expected_sources": ["performance-sla.md"],
     },
     {
-        "query": "Data classification tiers public internal confidential restricted",
-        "target_keywords": ["data-classification"],
+        "query": "what error rate threshold fails a sustained load acceptance test",
+        "expected_sources": ["performance-sla.md"],
+    },
+    # complexity-and-performance.md (3)
+    {
+        "query": "how do we avoid quadratic nested loops and excessive N+1 database queries",
+        "expected_sources": ["complexity-and-performance.md", "database-standard.md"],
     },
     {
-        "query": "Quota efficiency token budget and cost control",
-        "target_keywords": ["quota-efficiency"],
+        "query": "what Big-O algorithmic complexity and memory bounds prevent full scans",
+        "expected_sources": ["complexity-and-performance.md"],
     },
     {
-        "query": "Algorithmic Big-O and I/O round trips",
-        "target_keywords": ["complexity-and-performance"],
+        "query": "how should I/O round trips and database locks be minimized in hot paths",
+        "expected_sources": ["complexity-and-performance.md"],
+    },
+    # rca-playbook.md (4)
+    {
+        "query": "what step by step debugging sequence limits hypothesis sprawl during an outage",
+        "expected_sources": ["rca-playbook.md"],
     },
     {
-        "query": "Testing standard failing tests first and REQ tags",
-        "target_keywords": ["testing-standard"],
+        "query": "how many call chain hops should we trace first when diagnosing a stack trace",
+        "expected_sources": ["rca-playbook.md"],
     },
     {
-        "query": "Multi-AI routing policy and on-prem residency",
-        "target_keywords": ["ai-boundary", "ai-bom"],
+        "query": "how must secrets and PII be redacted before analyzing incident error logs",
+        "expected_sources": ["rca-playbook.md", "security-baseline.md"],
     },
     {
-        "query": "Trellis MCP server authentication and bearer tokens",
-        "target_keywords": ["security-baseline", "deployment-guide"],
+        "query": "what post mortem root cause verification prevents bug regressions",
+        "expected_sources": ["rca-playbook.md"],
+    },
+    # quota-efficiency.md (3)
+    {
+        "query": "when does a single file edit auto upgrade from small class to medium spec class",
+        "expected_sources": ["quota-efficiency.md"],
     },
     {
-        "query": "Fast root cause analysis and post-mortem template",
-        "target_keywords": ["rca-playbook"],
+        "query": "how do we avoid wasting context window tokens on repeated full file reads",
+        "expected_sources": ["quota-efficiency.md"],
     },
     {
-        "query": "Release-level Definition of Done and rollback plan",
-        "target_keywords": ["definition-of-done"],
+        "query": "how are token budgets cost tiers and handoff packets managed across sessions",
+        "expected_sources": ["quota-efficiency.md"],
+    },
+    # definition-of-done.md (4)
+    {
+        "query": "what checklist gates must pass before opening a pull request for a user story",
+        "expected_sources": ["definition-of-done.md"],
     },
     {
-        "query": "Luhn PAN and credit card number detection",
-        "target_keywords": ["security-baseline", "data-classification"],
+        "query": "what release level verification and rollback plan are required before deployment",
+        "expected_sources": ["definition-of-done.md"],
     },
     {
-        "query": "Cross-device skill mirroring and Antigravity parity",
-        "target_keywords": ["definition-of-done", "documentation-standard"],
+        "query": "when is an implementation plan and walkthrough artifact required for a change",
+        "expected_sources": ["definition-of-done.md"],
     },
     {
-        "query": "Performance SLA sustained load acceptance testing",
-        "target_keywords": ["performance-sla"],
+        "query": "how are cross IDE skill mirrors kept synchronized before merging",
+        "expected_sources": ["definition-of-done.md", "documentation-standard.md"],
+    },
+    # ai-boundary.md (4)
+    {
+        "query": "which actions are strictly human only Tier 3 and forbidden for autonomous agents",
+        "expected_sources": ["ai-boundary.md"],
     },
     {
-        "query": "Micro-spec 4-section format for Class M tasks",
-        "target_keywords": ["definition-of-done"],
+        "query": "which production code changes require Tier 2 human approval before editing",
+        "expected_sources": ["ai-boundary.md"],
     },
     {
-        "query": "Approved MCP servers and least privilege scopes",
-        "target_keywords": ["ai-boundary", "security-baseline"],
+        "query": "how does cross model reviewer separation work for high risk changes",
+        "expected_sources": ["ai-boundary.md"],
     },
     {
-        "query": "Zero weakened assertions and test integrity",
-        "target_keywords": ["testing-standard"],
+        "query": "how are approved MCP servers and commercial AI model catalogs restricted",
+        "expected_sources": ["ai-boundary.md"],
+    },
+    # security-baseline.md (4)
+    {
+        "query": "what HttpOnly cookie flags and CSRF headers protect admin browser sessions",
+        "expected_sources": ["security-baseline.md", "trellis-threat-model.md"],
     },
     {
-        "query": "Myanmar NRC and phone number redaction",
-        "target_keywords": ["security-baseline", "data-classification"],
+        "query": "how should API keys be hashed stored and rotated safely",
+        "expected_sources": ["security-baseline.md", "trellis-threat-model.md"],
     },
     {
-        "query": "Token efficiency and context window management",
-        "target_keywords": ["quota-efficiency"],
+        "query": "what input validation OWASP Top 10 and authentication controls are baseline",
+        "expected_sources": ["security-baseline.md"],
     },
     {
-        "query": "HttpOnly session cookies and CSRF protection",
-        "target_keywords": ["security-baseline"],
+        "query": "how are hardcoded secrets and Luhn PAN credit card numbers blocked in code",
+        "expected_sources": ["security-baseline.md", "data-classification.md"],
+    },
+    # trellis-threat-model.md (3)
+    {
+        "query": "what STRIDE threats apply to the Trellis HTTP server and remote bundle installer",
+        "expected_sources": ["trellis-threat-model.md"],
     },
     {
-        "query": "vMF hyperspherical search and kappa confidence",
-        "target_keywords": ["quota-efficiency", "testing-standard"],
+        "query": "how does Trellis mitigate DNS rebinding and host header spoofing on localhost",
+        "expected_sources": ["trellis-threat-model.md"],
     },
     {
-        "query": "Code review gates before opening Pull Request",
-        "target_keywords": ["definition-of-done"],
+        "query": "what tampering defenses guard pyz bundle hot swap deployments and signed bundles",
+        "expected_sources": ["trellis-threat-model.md"],
+    },
+    # threat-modeling-guide.md (3)
+    {
+        "query": "how do we run a STRIDE threat modeling exercise with trust boundaries for a feature",
+        "expected_sources": ["threat-modeling-guide.md"],
+    },
+    {
+        "query": "how do security controls map across OWASP ASVS NIST SSDF ISO 27001 and EU AI Act",
+        "expected_sources": ["threat-modeling-guide.md"],
+    },
+    {
+        "query": "what zero weaponization rules govern benign negative defense security tests",
+        "expected_sources": ["threat-modeling-guide.md"],
+    },
+    # database-standard.md (4)
+    {
+        "query": "how do we prevent SQL injection using parameterized queries and prepared statements",
+        "expected_sources": ["database-standard.md"],
+    },
+    {
+        "query": "how should zero downtime expand and contract schema migrations drop a column safely",
+        "expected_sources": ["database-standard.md"],
+    },
+    {
+        "query": "what composite index column ordering optimizes filtered ORDER BY queries",
+        "expected_sources": ["database-standard.md"],
+    },
+    {
+        "query": "what transaction isolation levels and connection pooling limits avoid deadlocks",
+        "expected_sources": ["database-standard.md"],
+    },
+    # network-standard.md (3)
+    {
+        "query": "what read only diagnostic ladder isolates DNS TCP handshake TLS and HTTP timeouts",
+        "expected_sources": ["network-standard.md"],
+    },
+    {
+        "query": "what default deny firewall rules and minimum TLS cipher versions are required",
+        "expected_sources": ["network-standard.md"],
+    },
+    {
+        "query": "how should retry jitter keep alive pools and circuit breakers protect HTTP clients",
+        "expected_sources": ["network-standard.md"],
+    },
+    # re-policy.md (3)
+    {
+        "query": "what Ed25519 signed human approval is required before analyzing a legacy binary",
+        "expected_sources": ["re-policy.md"],
+    },
+    {
+        "query": "what lab isolation and network egress rules apply during authorized reverse engineering",
+        "expected_sources": ["re-policy.md"],
+    },
+    {
+        "query": "what clean room documentation rules prohibit copying decompiled proprietary code",
+        "expected_sources": ["re-policy.md"],
+    },
+    # git-convention.md (3)
+    {
+        "query": "what conventional commit types and subject line length rules govern git commits",
+        "expected_sources": ["git-convention.md"],
+    },
+    {
+        "query": "what semantic branch naming convention applies to security and bugfix branches",
+        "expected_sources": ["git-convention.md"],
+    },
+    {
+        "query": "what pre push verification checks must run before pushing a branch to remote",
+        "expected_sources": ["git-convention.md"],
+    },
+    # data-classification.md (3)
+    {
+        "query": "how are public internal confidential and restricted data tiers defined for AI prompts",
+        "expected_sources": ["data-classification.md"],
+    },
+    {
+        "query": "how should IBAN bank accounts Myanmar NRC numbers and phone numbers be classified",
+        "expected_sources": ["data-classification.md"],
+    },
+    {
+        "query": "which data sensitivity tiers require on prem inference and forbid external cloud APIs",
+        "expected_sources": ["data-classification.md", "ai-boundary.md"],
+    },
+    # documentation-standard.md (3)
+    {
+        "query": "how should tutorials how to guides reference and explanation follow Diataxis",
+        "expected_sources": ["documentation-standard.md"],
+    },
+    {
+        "query": "when should an Architecture Decision Record ADR and C4 diagram be authored",
+        "expected_sources": ["documentation-standard.md"],
+    },
+    {
+        "query": "what line budget applies to agent instruction files and modular skill cards",
+        "expected_sources": ["documentation-standard.md"],
     },
 ]
 
 
+def _evaluate_ranking(
+    chunks: list[dict[str, Any]],
+    scores: list[float],
+    expected_sources: list[str],
+    top_n: int = 10,
+) -> tuple[float, bool]:
+    ranked = sorted(range(len(chunks)), key=lambda i: scores[i], reverse=True)
+    expected_lower = [s.lower() for s in expected_sources]
+    found_rank = 0
+    for rank, doc_idx in enumerate(ranked[:top_n], start=1):
+        if scores[doc_idx] <= 0.0:
+            break
+        source_name = Path(str(chunks[doc_idx].get("source", ""))).name.lower()
+        if source_name in expected_lower:
+            found_rank = rank
+            break
+    rr = (1.0 / found_rank) if found_rank > 0 else 0.0
+    return rr, (0 < found_rank <= 3)
+
+
 def run_standards_benchmark(repo_root: Path) -> dict[str, Any]:
-    """Execute retrieval benchmark over standards chunks comparing vMF and BM25 ([REQ-TRL-29])."""
+    """Execute 55-query held-out retrieval benchmark comparing BM25, TF-IDF cosine, and Hybrid ([REQ-TRL-29, REQ-TRL-58])."""
     chunks = _collect_corpus_chunks(repo_root)
     if not chunks:
         raise ValueError(f"No corpus chunks found under {repo_root}")
 
     doc_texts = [c["text"] for c in chunks]
-
-    # 1. Build vMF TF-IDF vectors
     vmf_vectors, vmf_idf, _ = _build_tfidf_vectors(doc_texts)
-
-    # 2. Build BM25 Index
-    bm25 = BM25Index(doc_texts)
+    bm25 = BM25Scorer(doc_texts)
 
     vmf_rr_list: list[float] = []
     bm25_rr_list: list[float] = []
+    hybrid_rr_list: list[float] = []
     vmf_hits_at_3 = 0
     bm25_hits_at_3 = 0
+    hybrid_hits_at_3 = 0
+    covered_standards: set[str] = set()
 
     for item in BENCHMARK_QUERIES:
         query = item["query"]
-        targets = [t.lower() for t in item["target_keywords"]]
+        expected = item["expected_sources"]
+        covered_standards.add(expected[0])
 
-        # Evaluate vMF / cosine
         q_vec = _vectorize_query(query, vmf_idf)
         vmf_scores = [_cosine_sparse(q_vec, d_vec) for d_vec in vmf_vectors]
-        vmf_ranked = sorted(range(len(chunks)), key=lambda i: vmf_scores[i], reverse=True)
-
-        vmf_rank = 0
-        for rank, doc_idx in enumerate(vmf_ranked[:10], start=1):
-            source = str(chunks[doc_idx].get("source", "")).lower()
-            text = chunks[doc_idx]["text"].lower()
-            if any(t in source or t in text for t in targets):
-                vmf_rank = rank
-                break
-        vmf_rr = (1.0 / vmf_rank) if vmf_rank > 0 else 0.0
-        vmf_rr_list.append(vmf_rr)
-        if 0 < vmf_rank <= 3:
-            vmf_hits_at_3 += 1
-
-        # Evaluate BM25
         bm25_scores = bm25.score(query)
-        bm25_ranked = sorted(range(len(chunks)), key=lambda i: bm25_scores[i], reverse=True)
+        hybrid_scores = combine_hybrid_scores(bm25_scores, vmf_scores)
 
-        bm25_rank = 0
-        for rank, doc_idx in enumerate(bm25_ranked[:10], start=1):
-            source = str(chunks[doc_idx].get("source", "")).lower()
-            text = chunks[doc_idx]["text"].lower()
-            if any(t in source or t in text for t in targets):
-                bm25_rank = rank
-                break
-        bm25_rr = (1.0 / bm25_rank) if bm25_rank > 0 else 0.0
+        vmf_rr, vmf_hit3 = _evaluate_ranking(chunks, vmf_scores, expected)
+        bm25_rr, bm25_hit3 = _evaluate_ranking(chunks, bm25_scores, expected)
+        hyb_rr, hyb_hit3 = _evaluate_ranking(chunks, hybrid_scores, expected)
+
+        vmf_rr_list.append(vmf_rr)
         bm25_rr_list.append(bm25_rr)
-        if 0 < bm25_rank <= 3:
-            bm25_hits_at_3 += 1
+        hybrid_rr_list.append(hyb_rr)
+        vmf_hits_at_3 += int(vmf_hit3)
+        bm25_hits_at_3 += int(bm25_hit3)
+        hybrid_hits_at_3 += int(hyb_hit3)
 
     q_count = len(BENCHMARK_QUERIES)
     return {
         "query_count": q_count,
         "corpus_chunks": len(chunks),
-        "vmf_mrr": sum(vmf_rr_list) / q_count,
-        "bm25_mrr": sum(bm25_rr_list) / q_count,
-        "vmf_recall_at_3": vmf_hits_at_3 / q_count,
-        "bm25_recall_at_3": bm25_hits_at_3 / q_count,
+        "ground_truth_mode": "source_file_match",
+        "covered_standards": sorted(covered_standards),
+        "vmf_mrr": round(sum(vmf_rr_list) / q_count, 4),
+        "bm25_mrr": round(sum(bm25_rr_list) / q_count, 4),
+        "hybrid_mrr": round(sum(hybrid_rr_list) / q_count, 4),
+        "vmf_recall_at_3": round(vmf_hits_at_3 / q_count, 4),
+        "bm25_recall_at_3": round(bm25_hits_at_3 / q_count, 4),
+        "hybrid_recall_at_3": round(hybrid_hits_at_3 / q_count, 4),
     }
 
 
 class TestVmfBm25Benchmark(unittest.TestCase):
-    """Regression test suite for retrieval benchmark execution ([REQ-TRL-29])."""
+    """Regression test suite for held-out standards retrieval benchmark ([REQ-TRL-29, REQ-TRL-58])."""
 
     def test_standards_retrieval_benchmark_executes_and_meets_quality_thresholds(self) -> None:
-        """[REQ-TRL-29] Verify standards corpus benchmark passes with >=20 queries and MRR > 0.40."""
+        """[REQ-TRL-29, REQ-TRL-58] Verify 50+ held-out standards benchmark passes across BM25, TF-IDF, and Hybrid."""
         metrics = run_standards_benchmark(REPO_ROOT)
-        self.assertGreaterEqual(metrics["query_count"], 20)
+        self.assertGreaterEqual(metrics["query_count"], 50)
+        self.assertEqual(metrics["ground_truth_mode"], "source_file_match")
+        self.assertGreaterEqual(len(metrics["covered_standards"]), 15)
         self.assertGreater(metrics["vmf_mrr"], 0.40)
         self.assertGreater(metrics["bm25_mrr"], 0.40)
+        self.assertGreater(metrics["hybrid_mrr"], 0.40)
         self.assertGreaterEqual(metrics["vmf_recall_at_3"], 0.50)
         self.assertGreaterEqual(metrics["bm25_recall_at_3"], 0.50)
+        self.assertGreaterEqual(metrics["hybrid_recall_at_3"], 0.50)
 
 
 if __name__ == "__main__":
