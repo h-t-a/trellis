@@ -327,6 +327,30 @@ class TestSpec004V1Hardening(unittest.TestCase):
             )
             self.assertIn("untrusted_context", ext_res["content"][0]["text"])
 
+            # Windows-style backslash external/ path detection & Python 3.9-3.11 f-string compatibility guard
+            import ast
+            from trellis_mcp.knowledge import _detect_doc_trust
+
+            self.assertFalse(_detect_doc_trust("docs\\external\\vendor.md", "# Vendor note"))
+            self.assertTrue(_detect_doc_trust("docs/standards/testing-standard.md", "# Testing"))
+            bad_fstrings: list[tuple[str, int, str]] = []
+            for py_file in sorted(
+                list((REPO_ROOT / "trellis_mcp").rglob("*.py"))
+                + list((REPO_ROOT / "tests").rglob("*.py"))
+            ):
+                src = py_file.read_text(encoding="utf-8")
+                tree = ast.parse(src, filename=str(py_file))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.FormattedValue):
+                        seg = ast.get_source_segment(src, node) or ""
+                        if "\\" in seg:
+                            bad_fstrings.append((py_file.relative_to(REPO_ROOT).as_posix(), node.lineno, seg))
+            self.assertEqual(
+                bad_fstrings,
+                [],
+                f"Python 3.9-3.11 forbids backslashes inside f-string expressions: {bad_fstrings}",
+            )
+
     def test_req_trl_49_http_session_host_xfp_and_rotate_key_scopes(self) -> None:
         """[REQ-TRL-49] /admin/session enforces lockout/Host/Origin/CSRF, 0.0.0.0 enforces Host, XFP checks trusted_proxies, --rotate-key keeps scopes, UI separates Reset/Sign Out."""
         from trellis_mcp.__main__ import main as cli_main

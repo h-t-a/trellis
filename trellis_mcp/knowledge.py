@@ -117,7 +117,8 @@ def _detect_doc_trust(rel: str, raw: str) -> bool:
         return False
     if re.search(r"\*\*Untrusted:\*\*\s*`?true`?", header, re.IGNORECASE):
         return False
-    norm_rel = f"/{rel.replace('\\', '/').lower().lstrip('/')}"
+    cleaned_rel = rel.replace("\\", "/").lower().lstrip("/")
+    norm_rel = f"/{cleaned_rel}"
     if "/external/" in norm_rel:
         return False
     return True
