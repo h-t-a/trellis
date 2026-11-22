@@ -1,6 +1,7 @@
-# Software Engineering Documentation Standard (`[DRAFT]`)
+# Software Engineering Documentation Standard
 
-**Status:** Working draft v0.1 `[DRAFT]`  
+**Status:** Canonical Trellis Standard v1.0  
+**Approved By:** Htay Than Aung (`2026-11-22`)  
 **Related:** [ADR 0001](../decisions/0001-single-source-of-truth.md), [Definition of Done](./definition-of-done.md), [Security Baseline](./security-baseline.md), [Data Classification](./data-classification.md), [Git Convention](./git-convention.md)
 
 > This standard establishes how engineering projects structured with Trellis document architecture, specifications, contracts, code, operations, and AI-agent context under Git Docs-as-Code.
@@ -55,7 +56,7 @@ project-root/
 
 - **Zero Secrets & Internal Hostname Ban:** Never commit production credentials, tokens, Luhn PANs, customer PII, staging/production login URLs, or internal DB server hostnames in docs, templates, or examples ([security-baseline.md](./security-baseline.md), [git-convention.md](./git-convention.md), [data-classification.md](./data-classification.md)). Link out to access-controlled secret/CMDB portals instead.
 - **Ownership & Freshness:** Map `docs/` paths in `CODEOWNERS` and embed review dates (e.g., `<!--* freshness: { owner: 'team-handle', reviewed: 'YYYY-MM-DD' } *-->` or `Last Reviewed:` metadata) for runbooks and standards (review SLA: 90–180 days).
-- **Agentic Discovery:** Keep root context files concise (`CLAUDE.md < 200` lines, `GEMINI.md < 200` lines, modular rules `< 60` lines, skills `< 80` lines). Public doc portals should publish `/llms.txt` (v2 link relations: `rel="alternate" type="text/markdown"`, `rel="describedby"`).
+- **Agentic Discovery:** Keep root context files concise (`CLAUDE.md < 200` lines, `GEMINI.md < 200` lines, modular rules `< 60` lines, skill cards `<= 40` lines enforced by `trellis_doctor`). Public doc portals should publish `/llms.txt` (v2 link relations: `rel="alternate" type="text/markdown"`, `rel="describedby"`).
 
 ---
 
@@ -63,7 +64,7 @@ project-root/
 
 Every PR touching documentation or public interfaces must pass automated CI checks:
 1. **Format & Prose:** `markdownlint` (structure) + `Vale` (active voice, terminology, sentence case, banned ambiguities).
-2. **Links & Anchors:** `lychee` or `markdown-link-check` (relative files, local `#heading` anchors, external URLs).
+2. **Links & Anchors:** `trellis_doctor` / `lychee` / `markdown-link-check` (relative files, local `#heading` anchors, external URLs).
 3. **Contracts & Runnable Examples:** OpenAPI/AsyncAPI linting (`redocly lint` / Spectral), `terraform-docs` freshness, and runnable doctests (`pytest --doctest-modules`, `cargo test --doc`, etc.).
 4. **Secret & DoD Checks:** `trellis_scan` / `gitleaks` + Story DoD confirmation that behavior/API/schema changes include updated docs or ADRs.
 5. **Approval Tiering:** Tier 1 typo/clarification PRs require 1 reviewer; Tier 2/banking PRs (API, schema, auth, security, SLA, compliance docs) require explicit human (resolved reviewer / maker-checker) sign-off.

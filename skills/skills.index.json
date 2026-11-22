@@ -297,7 +297,7 @@
       "not_for": ["code audit", "compliance mapping", "unit test", "database migration"],
       "tier": 2,
       "quota_class": "M",
-      "standards": ["threat-modeling", "security-baseline", "data-classification"],
+      "standards": ["threat-modeling-guide", "security-baseline", "data-classification"],
       "budget": {
         "max_files": 5,
         "max_tool_calls": 8
@@ -310,7 +310,7 @@
       "not_for": ["compliance mapping", "threat modeling", "performance test", "unit test"],
       "tier": 2,
       "quota_class": "M",
-      "standards": ["security-baseline", "threat-modeling", "ai-boundary"],
+      "standards": ["security-baseline", "threat-modeling-guide", "ai-boundary"],
       "budget": {
         "max_files": 6,
         "max_tool_calls": 8
@@ -323,7 +323,7 @@
       "not_for": ["vulnerability review", "code audit", "threat modeling", "defense tests"],
       "tier": 1,
       "quota_class": "S",
-      "standards": ["threat-modeling", "security-baseline", "ai-boundary"],
+      "standards": ["threat-modeling-guide", "security-baseline", "ai-boundary"],
       "budget": {
         "max_files": 4,
         "max_tool_calls": 6
@@ -336,7 +336,7 @@
       "not_for": ["owasp top 10", "threat modeling", "compliance mapping", "performance test"],
       "tier": 2,
       "quota_class": "M",
-      "standards": ["threat-modeling", "testing-standard", "security-baseline"],
+      "standards": ["threat-modeling-guide", "testing-standard", "security-baseline"],
       "budget": {
         "max_files": 5,
         "max_tool_calls": 8

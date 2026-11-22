@@ -3,7 +3,7 @@
 - **Status:** Approved & Implemented (`2026-11-21`)
 - **Tier / Class:** Class L · Tier 2/3 Supply Chain, Remote Transport & CI Automation
 - **Requirements Covered:** `[REQ-TRL-17]` .. `[REQ-TRL-30]`
-- **Threat Model Reference:** [docs/standards/threat-model.md](../standards/threat-model.md)
+- **Threat Model Reference:** [docs/standards/trellis-threat-model.md](../standards/trellis-threat-model.md)
 
 ---
 
@@ -29,4 +29,4 @@
 ## 5. Data-Driven AI-BOM, Retrieval Benchmark & Threat Model (`[REQ-TRL-28]` .. `[REQ-TRL-30]`)
 - `[REQ-TRL-28]` `docs/standards/ai-bom.json` contains verified model catalog with `last_verified`, `deprecation`, and `aliases`; router loads catalog dynamically; `trellis_doctor` audits staleness (>90 days) and deprecation dates (`F10`).
 - `[REQ-TRL-29]` Comparative benchmark suite (`tests/test_vmf_bm25_benchmark.py`) evaluates vMF vector retrieval against Okapi BM25 baseline across standards corpus; prompt injection regexes documented as best-effort heuristics (`F14`).
-- `[REQ-TRL-30]` Canonical STRIDE threat model established in `docs/standards/threat-model.md` covering all assets, actors, and mitigations (`F17`).
+- `[REQ-TRL-30]` Canonical STRIDE threat model established in `docs/standards/trellis-threat-model.md` covering all assets, actors, and mitigations (`F17`).

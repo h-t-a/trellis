@@ -979,3 +979,96 @@ class TestSpec004V1Hardening(unittest.TestCase):
             script = render_remote_install_script("https://trellis.example.com")
             self.assertIn("command -v python3", script)
             self.assertIn("command -v python", script)
+
+    def test_req_trl_54_55_standards_v1_zero_drafts_and_threat_model_rename(self) -> None:
+        """[REQ-TRL-54..55] All standards are v1.0 with zero [DRAFT]/TODO markers, IBAN/JWT/40-line aligned, and threat-model docs renamed and cross-linked."""
+        import re
+
+        from trellis_mcp.tools import (
+            STANDARD_FILE_MAP,
+            tool_trellis_classify,
+            tool_trellis_doctor,
+            tool_trellis_get_standard,
+        )
+
+        # 1. All standards in standards.json are v1.0
+        manifest = json.loads((REPO_ROOT / "docs" / "standards" / "standards.json").read_text(encoding="utf-8"))
+        for std_name, entry in manifest.get("standards", {}).items():
+            self.assertEqual(
+                entry.get("version"),
+                "1.0",
+                f"Standard/template `{std_name}` is still at version {entry.get('version')!r}, expected '1.0'",
+            )
+
+        # 2. Doctor reports HEALTHY with zero [DRAFT] and zero TODO markers
+        doc_res = tool_trellis_doctor({"workspace_path": str(REPO_ROOT)})
+        doc_txt = doc_res["content"][0]["text"]
+        self.assertIn("**HEALTHY**", doc_txt)
+        self.assertIn("No draft markers detected.", doc_txt)
+
+        # 3. No hidden v0.1 / Working draft / [DRAFT] / TODO markers remain in docs/standards/*.md
+        for std_md in sorted((REPO_ROOT / "docs" / "standards").glob("*.md")):
+            raw = std_md.read_text(encoding="utf-8")
+            self.assertNotIn("[DRAFT]", raw, f"[DRAFT] still present in {std_md.name}")
+            self.assertIsNone(re.search(r"\bTODO\b", raw), f"TODO still present in {std_md.name}")
+            self.assertNotIn("Working draft v0.1", raw, f"Working draft v0.1 still in {std_md.name}")
+            self.assertNotIn("Working standard v0.1", raw, f"Working standard v0.1 still in {std_md.name}")
+
+        # 4. ai-boundary.md explicitly places reverse engineering & unauthorized testing under Tier 3
+        ai_boundary = (REPO_ROOT / "docs" / "standards" / "ai-boundary.md").read_text(encoding="utf-8")
+        self.assertIn("re-policy.md", ai_boundary)
+        self.assertIn("reverse engineering", ai_boundary.lower())
+        self.assertIn("unauthorized", ai_boundary.lower())
+
+        # 5. documentation-standard.md aligns with <= 40 line skills
+        doc_std = (REPO_ROOT / "docs" / "standards" / "documentation-standard.md").read_text(encoding="utf-8")
+        self.assertNotIn("skills < 80", doc_std)
+        self.assertIn("40", doc_std)
+
+        # 6. IBAN aligns as Confidential (matching data-classification.md) and JWT is not duplicated
+        iban_res = tool_trellis_classify({"content": "Transfer IBAN DE89370400440532013000", "target": "prompt"})
+        iban_txt = iban_res["content"][0]["text"]
+        self.assertIn("**Confidential**", iban_txt)
+        self.assertNotIn("**Restricted**", iban_txt)
+        self.assertIn("**AI Prompt Allowed:** `False`", iban_txt)
+
+        jwt_sample = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+        jwt_res = tool_trellis_classify({"content": f"Header token {jwt_sample}", "target": "prompt"})
+        jwt_txt = jwt_res["content"][0]["text"]
+        self.assertIn("**Restricted**", jwt_txt)
+        self.assertEqual(jwt_txt.count("JWT bearer token pattern detected"), 1)
+
+        # 7. Stale deleted knowledge export references removed from active docs
+        for active_doc in (
+            REPO_ROOT / "README.md",
+            REPO_ROOT / "docs" / "decisions" / "0001-single-source-of-truth.md",
+            REPO_ROOT / "docs" / "standards" / "performance-sla.md",
+        ):
+            txt = active_doc.read_text(encoding="utf-8")
+            self.assertNotIn("knowledge export", txt.lower(), f"Stale 'knowledge export' in {active_doc.name}")
+            self.assertNotIn("trellis-project-export.md", txt, f"Stale export filename in {active_doc.name}")
+
+        # 8. [REQ-TRL-55] Threat-model docs renamed, cross-linked, and resolvable via canonical & alias keys
+        trellis_tm = REPO_ROOT / "docs" / "standards" / "trellis-threat-model.md"
+        guide_tm = REPO_ROOT / "docs" / "standards" / "threat-modeling-guide.md"
+        self.assertTrue(trellis_tm.is_file())
+        self.assertTrue(guide_tm.is_file())
+        self.assertFalse((REPO_ROOT / "docs" / "standards" / "threat-model.md").exists())
+        self.assertFalse((REPO_ROOT / "docs" / "standards" / "threat-modeling.md").exists())
+        self.assertIn("threat-modeling-guide.md", trellis_tm.read_text(encoding="utf-8"))
+        self.assertIn("trellis-threat-model.md", guide_tm.read_text(encoding="utf-8"))
+
+        self.assertIn("trellis-threat-model", STANDARD_FILE_MAP)
+        self.assertIn("threat-modeling-guide", STANDARD_FILE_MAP)
+        for key in ("trellis-threat-model", "threat-modeling-guide", "threat-model", "threat-modeling"):
+            res = tool_trellis_get_standard({"name": key}, workspace_root=REPO_ROOT)
+            self.assertFalse(res.get("isError", False), f"Failed resolving standard `{key}`: {res}")
+
+        for sec_skill in (
+            "pb-sec-threat-model",
+            "pb-sec-review",
+            "pb-sec-standards-map",
+            "pb-sec-defense-tests",
+        ):
+            sk_txt = (REPO_ROOT / "skills" / "security" / sec_skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("threat-modeling-guide.md", sk_txt, f"{sec_skill} should link threat-modeling-guide.md")

@@ -85,8 +85,8 @@ trellis/
 │   │   ├── definition-of-done.md
 │   │   ├── ai-boundary.md
 │   │   ├── security-baseline.md
-│   │   ├── threat-model.md          # Trellis control-plane STRIDE threat model ([REQ-TRL-30])
-│   │   ├── threat-modeling.md       # Feature STRIDE, compliance crosswalk & zero-weaponization standard ([REQ-TRL-37])
+│   │   ├── trellis-threat-model.md  # Trellis control-plane STRIDE threat model ([REQ-TRL-30])
+│   │   ├── threat-modeling-guide.md # Feature STRIDE, compliance crosswalk & zero-weaponization standard ([REQ-TRL-37])
 │   │   ├── database-standard.md     # SQLi defense, indexing, pooling & Expand/Contract migrations ([REQ-TRL-34])
 │   │   ├── network-standard.md      # Diagnostic ladder, default-deny firewall, TLS & resilience ([REQ-TRL-40])
 │   │   ├── re-policy.md             # Tier 3 RE authorization gate, lab isolation & clean-room policy ([REQ-TRL-43])
@@ -96,7 +96,7 @@ trellis/
 │   │   ├── approved-mcp-servers.json
 │   │   ├── ai-bom.json              # Commercial & open-weight model catalog + excluded license classes
 │   │   └── standards.json           # Versioned standards manifest & provenance hashes
-│   ├── knowledge/                   # Project knowledge export & research evaluation addenda
+│   ├── knowledge/                   # Research addenda & engineering evaluation notes
 │   ├── decisions/                   # Architecture Decision Records (0001-single-source-of-truth.md)
 │   ├── integrations/                # Multi-IDE integration matrix (ide-matrix.md)
 │   ├── deployment-guide.md          # Completed milestones & recurring Windows/Linux VM deployment checklist

@@ -148,16 +148,16 @@
 
 | ID | Severity | Section | Issue & Evidence Label | Recommended Fix (Exact Section & Replacement/Addition, Max 5 Lines) |
 |---|---|---|---|---|
-| **F11** | **P2** | Addendum Header (L5) & §15 | **Wrong baseline filename and section numbering gap (`CROSS-FILE`):** Line 5 says `Extends: ai-dev-standard-project-export.md (continue numbering from section 15)`, but the file in `docs/knowledge/` is `trellis-project-export.md`, which skipped `## 12` and ended at `## 14`. | **Replace L5:**<br>`Extends: docs/knowledge/trellis-project-export.md (continues from section 14; note section 12 was unused in export).` |
+| **F11** | **P2** | Addendum Header (L5) & §15 | **Wrong baseline filename and section numbering gap (`CROSS-FILE`):** Line 5 referenced an earlier draft filename while the retired pre-OSS baseline export (removed in `SPEC-002`) skipped `## 12` and ended at `## 14`. | **Resolved in `SPEC-002`:**<br>Pre-OSS baseline export was retired and superseded by canonical `docs/standards/*.md`. |
 | **F12** | **P2** | Addendum §19 (L138–145) | **Heavyweight 10-section spec template for all tasks (`REASONED`):** Requiring a standalone 10-section `docs/specs/NNN-<name>.md` file for every spec-driven task creates documentation drag on Class M enhancements (2–5 files). | **Add to §19 (after L145):**<br>- **Class M Micro-Spec (inline in Implementation Plan artifact):** 4 sections only — Problem/Goal, Acceptance Criteria (Given/When/Then), AI-Boundary/Security Check, Test Cases.<br>- Reserve full 10-section standalone `docs/specs/NNN-<name>.md` files for Class L and cross-team changes. |
 
 ---
 
-## 6. Cross-File Contradictions (`trellis-project-research-addendum-01_2026-10-16.md` vs `trellis-project-export.md`)
+## 6. Cross-File Contradictions (`trellis-project-research-addendum-01_2026-10-16.md` vs. Retired Baseline Export)
 
 | ID | Addendum Section | Export Section | Contradiction Description | Evidence Label |
 |---|---|---|---|---|
-| **X01** | Header L5 (`ai-dev-standard-project-export.md`, §15) | File path `trellis-project-export.md`, §11 -> §13–14 | Addendum references a different filename (`ai-dev-standard-project-export.md`) and continues at §15 while Export omits §12. | `CROSS-FILE` |
+| **X01** | Header L5 (draft filename, §15) | Retired pre-OSS export, §11 -> §13–14 | Addendum referenced a different draft filename and continued at §15 while the retired export omitted §12. | `CROSS-FILE` |
 | **X02** | §17.5 Class S (`one file, clear cause` -> `no plan artifact needed`) | §5 DoD (L144) & §6 AI Boundary Tier 2 (L167–168) | Export §6 defines Tier 2 by **domain risk** (auth, input validation, DB schema/migration, API, CI/CD, dependency upgrades), requiring human approval before code regardless of file count. Addendum §17.5 exempts 1-file changes from plan artifacts without checking Tier 2/3 status. | `CROSS-FILE` |
 | **X03** | §15 row 2 & §22.2 (move project rules to `.agents/rules/`, make root `GEMINI.md` optional) | §2.3 (L59) & §8 (L201–202) (root `CLAUDE.md` and root `GEMINI.md` both point to `docs/standards/`) | Export §8 pairs root `CLAUDE.md` and root `GEMINI.md` as thin top-level pointers to `docs/standards/`. Addendum proposes demoting root `GEMINI.md` based on a mistaken belief that official docs don't support workspace `GEMINI.md`. | `CROSS-FILE` + `OFFICIAL-DOC` |
 | **X04** | §21 (`pb-rca`, `pb-fix`, `pb-spec`, `pb-enhance`, `pb-complexity`, `pb-budget`, `pb-handoff`, `pb-review` + 4 skills) | §3 (L77) & §8 (L209–210) (`plan-feature`, `review`, `test-all`, `release-checklist`, `perf-test` + 4 skills) | Addendum §21 introduces a completely new set of 8 workflows and 4 skills without mapping, migrating, or deprecating Export §3/§8's existing 5 commands and 4 skills (`test-writer`, `security-audit`, `code-review`, `perf-test`). | `CROSS-FILE` |
@@ -232,7 +232,7 @@ Because this review operated under read-only repo constraints without interactiv
 
 ## 11. Assumptions and Limits of This Review
 
-1. **Strict two-file repo read scope:** Per review rules 1 and 5, only `docs/knowledge/trellis-project-research-addendum-01_2026-10-16.md` and `docs/knowledge/trellis-project-export.md` were read from the repository; existing files in `docs/standards/`, `.agents/`, and `templates/` were intentionally not inspected.
+1. **Strict two-file historical read scope:** Per review rules 1 and 5, this historical evaluation inspected only `docs/knowledge/trellis-project-research-addendum-01_2026-10-16.md` and the pre-OSS baseline export (subsequently retired in `SPEC-002`); existing files in `docs/standards/`, `.agents/`, and `templates/` were intentionally not inspected during that pass.
 2. **Official-only external verification:** Web verification used only official documentation domains (`https://antigravity.google/docs/`, `https://codelabs.developers.google.com/`, and `https://code.claude.com/docs/en/`).
 3. **Interactive UI boundaries:** Actions requiring live human keyboard input in the IDE GUI (typing `/` in the chat input box, toggling account billing switches in Settings → Models) were not simulated or guessed; all such items are isolated in Section 9 (Human Verification Checklist).
 4. **Interpretation of "quotanization":** Evaluated under the addendum's stated interpretation (AI usage quota and token/credit cost efficiency); if the team also intended hardware quantization (e.g., local model weight quantization), that is out of scope of both input documents.

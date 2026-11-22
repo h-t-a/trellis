@@ -1,13 +1,13 @@
 ---
 name: pb-sec-defense-tests
 description: Use when authoring benign negative security tests proving controls block malformed or unauthorized inputs. Not for offensive exploit code.
-metadata: {pack: security, tier: 2, quota_class: M, standards: [threat-modeling, testing-standard, security-baseline]}
+metadata: {pack: security, tier: 2, quota_class: M, standards: [threat-modeling-guide, testing-standard, security-baseline]}
 ---
 
 # Skill: `/pb-sec-defense-tests` — Benign Security Defense Test Authoring
 
 **Canonical Standards:**
-- [docs/standards/threat-modeling.md](../../../docs/standards/threat-modeling.md)
+- [docs/standards/threat-modeling-guide.md](../../../docs/standards/threat-modeling-guide.md)
 - [docs/standards/testing-standard.md](../../../docs/standards/testing-standard.md)
 - [docs/standards/security-baseline.md](../../../docs/standards/security-baseline.md)
 

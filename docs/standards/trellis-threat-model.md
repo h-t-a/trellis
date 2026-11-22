@@ -5,9 +5,9 @@ description: STRIDE Threat Model across Trellis MCP server, HTTP transport, key 
 
 # Trellis Threat Model (`[REQ-TRL-30]`)
 
-**Status:** Approved Standard (`2026-11-21`)  
+**Status:** Canonical Trellis Standard v1.0 (`2026-11-22`)  
 **Scope:** Trellis MCP server, HTTP daemon, zero-clone remote installer, agent prompt distribution, and client workstations.  
-**Standard Authority:** [ADR 0001](../decisions/0001-single-source-of-truth.md), [SPEC-001](../specs/001-secure-multi-ai-trellis.md), [SPEC-002](../specs/002-security-hardening.md).
+**Related:** [Feature Threat Modeling Guide](./threat-modeling-guide.md), [Security Baseline](./security-baseline.md), [ADR 0001](../decisions/0001-single-source-of-truth.md), [SPEC-001](../specs/001-secure-multi-ai-trellis.md), [SPEC-002](../specs/002-security-hardening.md).
 
 ---
 
