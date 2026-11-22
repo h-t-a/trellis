@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import Request
 
 from trellis_mcp.editors import render_editor_config, write_editor_config
 from trellis_mcp.http_server import TrellisHTTPServer
@@ -34,7 +34,6 @@ from trellis_mcp.tools import (
     tool_trellis_doctor,
     tool_trellis_enhance,
     tool_trellis_get_standard,
-    tool_trellis_handoff,
     tool_trellis_mcp_registry,
     tool_trellis_rca,
     tool_trellis_review,

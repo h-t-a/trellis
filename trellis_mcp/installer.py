@@ -196,7 +196,7 @@ def sync_workspace(repo_root: Path) -> str:
 
     return (
         f"Synced {len(synced_skills)} skills ({', '.join(synced_skills)}) to `.claude/skills/`, "
-        f"updated `.mcp.json` and `.agents/mcp_config.json` with `trellis-mcp`, "
+        "updated `.mcp.json` and `.agents/mcp_config.json` with `trellis-mcp`, "
         f"and removed {len(removed_workflows)} deprecated `.agents/workflows/*.md` file(s)."
     )
 
@@ -304,7 +304,7 @@ def install_global(
     _merge_mcp_config(home / ".gemini" / "config" / "mcp_config.json", global_mcp_entry)
 
     return (
-        f"Installed `trellis-mcp` globally:\n"
+        "Installed `trellis-mcp` globally:\n"
         f"- Antigravity plugin: `{plugin_dir}`\n"
         f"- Global MCP config: `{home / '.gemini/config/mcp_config.json'}`\n"
         f"- Claude Code global skills: `{claude_global_skills}` ({len(installed_skills)} skills: {', '.join(installed_skills)})"
@@ -407,7 +407,7 @@ def build_pyz_bundle(repo_root: Path, output_path: Path) -> str:
         f.write(buf.getvalue())
 
     try:
-        os.chmod(out, 0o755)
+        os.chmod(out, 0o755)  # noqa: S103 - executable standalone .pyz zipapp
     except OSError:
         pass
 
@@ -696,7 +696,7 @@ def install_remote(
             (dest / "SKILL.md").write_text(str(skill_content), encoding="utf-8")
 
     return (
-        f"Installed remote `trellis-mcp` client (zero git clone):\n"
+        "Installed remote `trellis-mcp` client (zero git clone):\n"
         f"- Remote MCP endpoint: `{mcp_endpoint}`\n"
         f"- Signature verification: `{sig_mode}`\n"
         f"- Antigravity plugin: `{plugin_dir}`\n"
