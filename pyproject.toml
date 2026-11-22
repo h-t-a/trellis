@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trellis-mcp"
-version = "0.1.0"
+version = "1.0.0"
 description = "Zero-dependency MCP server and cross-device skill/rule installer for the Trellis AI Engineering Playbook"
 readme = "README.md"
 license = { text = "MIT" }

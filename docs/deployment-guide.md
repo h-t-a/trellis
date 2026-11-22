@@ -1,10 +1,11 @@
 # Deployment & Release Progress Guide (`trellis-mcp`)
 
-**Version:** `v0.1.0`  
+**Version:** `v1.0.0`  
 **Target Environment:** Windows VM (`<vm-ip>`, user `<domain>\<vm-user>`) or Linux VM  
 **Deployment Artifact:** `dist\trellis-mcp.pyz` (single-file bundle containing all code, standard, AI-BOM, template, and skill files)  
 **One-Time VM Bootstrap Script:** [`scripts/setup-vm-once.ps1`](../scripts/setup-vm-once.ps1)  
-**Recurring Deploy Pipeline Script:** [`scripts/build-and-deploy.ps1`](../scripts/build-and-deploy.ps1)
+**Recurring Deploy Pipeline Script:** [`scripts/build-and-deploy.ps1`](../scripts/build-and-deploy.ps1)  
+**Clean Snapshot OSS Export Script:** [`scripts/export-clean-snapshot.ps1`](../scripts/export-clean-snapshot.ps1)
 
 ---
 
@@ -26,6 +27,7 @@ Every foundational and `SPEC-001` component required for local development, cros
 | `[x]` | **`[REQ-TRL-01..15]`** | **`SPEC-001` Hardening, Multi-AI Router, vMF Search & 17 `/pb-*` Unified Skills:** Added `127.0.0.1` loopback bind default, `Origin` allowlist (`403`), `429` auth lockout, per-key tool `--scopes`, redacted JSONL `--audit-log`, MCP `protocolVersion` negotiation, Luhn/JWT/NRC/IBAN redaction, vMF `trellis_search_knowledge`, `trellis_route_model` + [`ai-bom.json`](./standards/ai-bom.json), `trellis_pipeline`, `trellis_synthesize`, A2A `/.well-known/agent.json`, and 17 `/pb-*` skills served over MCP `prompts/*`. | `test_spec_001_upgrades.py` (`12` tests) |
 | `[x]` | **`[REQ-TRL-17..30]`** | **`SPEC-002` Security Hardening, Supply-Chain Defense, Threat Model & CI:** Added remote write blocks (`save_to_file`, `auto_fix`), path containment (`_is_within_root()`), read-only member scopes allowlist, deploy signing key separation, non-loopback TLS enforcement, DNS-rebinding protection, signed remote bundle installer, rolling TTL rate/lockout maps, VM script hardening, OSS scrubbing, CI pipeline on Python 3.9-3.13, data-driven verified AI-BOM, vMF vs BM25 benchmark, and STRIDE threat model ([`trellis-threat-model.md`](./standards/trellis-threat-model.md)). | `test_security_hardening_spec_002.py` (`14` tests), `test_vmf_bm25_benchmark.py` |
 | `[x]` | **`[REQ-TRL-31..45]`** | **`SPEC-003` Modular Skill Packs, Index Router, Linter & Golden Evals:** Restructured 32 `/pb-*` skills into 5 canonical packs (`skills/{core,data,security,network,reverse}/`), added `skills/skills.index.json`, `trellis_skill_route` tool, `--packs` installer filter, $\le 40$-line card linter in `trellis_doctor`, 4 canonical standards ([`database-standard.md`](./standards/database-standard.md), [`threat-modeling-guide.md`](./standards/threat-modeling-guide.md), [`network-standard.md`](./standards/network-standard.md), [`re-policy.md`](./standards/re-policy.md)), and programmatic Tier 3 RE authorization gate (`check_re_authorization`). | `test_skill_architecture.py` (`4` tests), `tests/skill_evals/` (`12` tests) |
+| `[x]` | **`[REQ-TRL-46..62]`** | **`SPEC-004` `v1.0.0` Trust-Boundary Hardening, Standards Finalization, Honest Retrieval & Clean OSS Release:** Added Ed25519 (`ssh-keygen -Y`) human-only `--re-approve` gate + bundle/deploy verification (`--allowed-signers`, `--pin-manifest`, pre-write diff, remote `?packs=`, pack pruning), closed all 5 P1 security/`.pyz`/VM ACL defects, finalized all standards to `v1.0` (0 draft/placeholder markers), SHA-pinned CI/CodeQL/Dependabot/Release workflows + widened Ruff (`E9,F,B,S`), added pure-stdlib BM25+TF-IDF hybrid retrieval + 55-query source-match benchmark + verified late-2026 AI-BOM/router, upgraded all 18 `core` skills to 6-section Skill Cards + `docs/references/` + A/B trial harness, and added `v1.0.0` Clean Snapshot release pipeline. | `test_v1_hardening_spec_004.py` (`11` tests), `test_core_pack_evals.py` (`2` tests) |
 
 ---
 

@@ -6,20 +6,28 @@ metadata: {pack: core, tier: 2, quota_class: M, standards: [rca-playbook, testin
 
 # Skill: `/pb-rca` — Fast Root-Cause Analysis & Minimal Fix
 
-**Canonical Standards:**
-- [docs/standards/rca-playbook.md](../../../docs/standards/rca-playbook.md)
-- [docs/standards/testing-standard.md](../../../docs/standards/testing-standard.md)
-- [docs/standards/ai-boundary.md](../../../docs/standards/ai-boundary.md)
+**Canonical Standards:** [rca-playbook.md](../../../docs/standards/rca-playbook.md) | [testing-standard.md](../../../docs/standards/testing-standard.md) | [ai-boundary.md](../../../docs/standards/ai-boundary.md)
 
-## Execution Steps
+## Gate
+- Tier 3 redaction gate (`[REQ-RCA-01]`): run `trellis_rca` or verify logs contain zero unredacted customer PII, PANs, or credentials before analysis. Never guess a fix before proving root cause.
 
-1. **Tier 3 Redaction Gate (`[REQ-RCA-01]`):**
-   - Call the MCP tool `trellis_rca` (if `@trellis-mcp` is active) or manually verify that attached `@terminal` / `@logfile` inputs contain **no unredacted customer PII, PAN/card numbers, or credentials**. Stop and ask the developer to sanitize if detected.
-2. **Phase 1 — Diagnose & Prove Root Cause (`[REQ-RCA-02]`):**
-   - **Restate symptom** in one line (expected vs. actual, where, since when, frequency).
-   - **Reproduce** or state why reproduction is blocked; never guess a fix.
-   - **Collect cheap evidence first:** stack trace, failing test, sanitized logs, and `git diff` / `git log -n 5` on suspect `@file`s (no repo-wide scan).
-   - **Form at most 3 ranked hypotheses** (including banking concurrency, lock ordering, idempotency, and SQL `EXPLAIN` checks per `[REQ-RCA-03]`) and state the single cheapest check to **disprove** each.
-   - **Run the cheapest discriminating check first.** Stop and pause for human confirmation once the cause is proven (or re-plan via `/grill-me` after 3 failed attempts).
-3. **Phase 2 — Failing Test & Minimal Fix (absorbs `/pb-fix`):**
-   - Write a failing test (`Red`) citing the bug/requirement ID, apply the minimal diff (`Green`), run the test suite once, and produce a Walkthrough ([templates/walkthrough.md](../../../templates/walkthrough.md)).
+## Fast Path
+1. Restate the symptom in one line (expected vs actual, where, since when, frequency) and reproduce cleanly.
+2. Collect cheap evidence first: stack trace, failing test, sanitized logs, and `git diff` / `git log -n 5` on at most 3 suspect files (no repo-wide scan).
+3. Form at most 3 ranked hypotheses (checking concurrency, lock ordering, idempotency, and SQL `EXPLAIN`) with the single cheapest falsification probe each; run the cheapest probe first.
+4. Pause for human confirmation once root cause is proven; then write a failing `[REQ-NNN-XX]` regression test (`Red`), apply minimal fix (`Green`), and run the test suite.
+
+## Deep Path
+- For multi-service outages, network timeouts, or database deadlocks, pair with `/pb-net-diagnose` or `/pb-db-review`; re-plan via `/grill-me` after 3 failed attempts.
+
+## Output Contract
+- **Answer:** Proven root cause (file:line) and minimal remediation diff summary (<=5 lines).
+- **Evidence:** Cite reproduction command, falsification probe output, failing-then-passing regression test, and sanitized log excerpts.
+- **Limits:** Scope capped to the 3-hop call chain and reproduced environment; unobserved prod states require operator telemetry.
+- **Next Step:** Record fix and AI disclosure in [templates/walkthrough.md](../../../templates/walkthrough.md) and run `/pb-review`.
+
+## Budget & Stop
+- Max files read: 5. Max tool calls: 8. Stop after proving root cause to confirm fix scope, or halt and escalate after 3 failed hypotheses.
+
+## Verification
+- Confirm the new regression test fails before the fix (`Red`) and passes alongside the full suite after (`Green`) with zero weakened assertions.

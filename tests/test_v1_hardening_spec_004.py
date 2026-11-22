@@ -1372,3 +1372,120 @@ class TestSpec004V1Hardening(unittest.TestCase):
             doc_txt = doc_res["content"][0]["text"]
             self.assertIn("source_url", doc_txt)
             self.assertIn("verified_by", doc_txt)
+
+    def test_req_trl_60_62_core_cards_ab_harness_and_release(self) -> None:
+        """[REQ-TRL-60..62] All 32 skills enforce 6-section card schema, docs/references & specs exist, A/B trial harness scores contracts/analytics, and v1.0.0 clean snapshot release pipeline is verified."""
+        import importlib.util
+        import re
+
+        from trellis_mcp import __version__
+
+        # --- [REQ-TRL-60] All 32 skills 6-section card schema, docs/references, and SPEC-003/004 archives ---
+        required_sections = (
+            "## Gate",
+            "## Fast Path",
+            "## Deep Path",
+            "## Output Contract",
+            "## Budget & Stop",
+            "## Verification",
+        )
+        all_skill_files = sorted((REPO_ROOT / "skills").glob("*/*/SKILL.md"))
+        self.assertEqual(len(all_skill_files), 32)
+        for sk_file in all_skill_files:
+            sk_txt = sk_file.read_text(encoding="utf-8")
+            self.assertLessEqual(len(sk_txt.splitlines()), 40, f"{sk_file} > 40 lines")
+            for sec in required_sections:
+                self.assertIn(sec, sk_txt, f"{sk_file} missing '{sec}'")
+
+        ref_links = {
+            REPO_ROOT / "docs" / "references" / "db-sqli-patterns" / "README.md": REPO_ROOT / "skills" / "data" / "pb-db-sqli-defense" / "SKILL.md",
+            REPO_ROOT / "docs" / "references" / "stride-mitigations" / "README.md": REPO_ROOT / "skills" / "security" / "pb-sec-threat-model" / "SKILL.md",
+            REPO_ROOT / "docs" / "references" / "tcp-triage-ladder" / "README.md": REPO_ROOT / "skills" / "network" / "pb-net-diagnose" / "SKILL.md",
+        }
+        for ref_file, skill_file in ref_links.items():
+            self.assertTrue(ref_file.is_file(), f"Missing reference guide: {ref_file}")
+            self.assertGreater(len(ref_file.read_text(encoding="utf-8").splitlines()), 15)
+            self.assertIn(
+                ref_file.parent.name,
+                skill_file.read_text(encoding="utf-8"),
+                f"{skill_file.name} Deep Path must link {ref_file.parent.name}",
+            )
+
+        for spec_name in ("003-modular-skill-packs.md", "004-v1-hardening-and-release.md"):
+            sp = REPO_ROOT / "docs" / "specs" / spec_name
+            self.assertTrue(sp.is_file(), f"Missing archived spec: {sp}")
+            sp_txt = sp.read_text(encoding="utf-8")
+            self.assertNotIn("[DRAFT]", sp_txt)
+            self.assertIsNone(re.search(r"\bTODO\b", sp_txt))
+
+        # --- [REQ-TRL-61] Agent-Level A/B Evaluation Harness & Protocol ---
+        protocol_doc = REPO_ROOT / "docs" / "knowledge" / "skill-ab-trial-protocol.md"
+        harness_script = REPO_ROOT / "scripts" / "run_skill_ab_trials.py"
+        self.assertTrue(protocol_doc.is_file(), "Missing docs/knowledge/skill-ab-trial-protocol.md")
+        self.assertTrue(harness_script.is_file(), "Missing scripts/run_skill_ab_trials.py")
+
+        spec = importlib.util.spec_from_file_location("run_skill_ab_trials", str(harness_script))
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+
+        with tempfile.TemporaryDirectory() as ab_tmp:
+            ab_dir = Path(ab_tmp)
+            usage_file = ab_dir / ".trellis_usage.json"
+            scorecard_path = ab_dir / "scorecard.md"
+            summary = mod.run_ab_trials(
+                workspace_root=REPO_ROOT,
+                usage_file=usage_file,
+                scorecard_out=scorecard_path,
+            )
+            self.assertGreaterEqual(summary["task_count"], 5)
+            self.assertLessEqual(summary["task_count"], 10)
+            self.assertGreater(summary["skill_contract_pass_rate"], summary["baseline_contract_pass_rate"])
+            self.assertGreater(summary["skill_gate_pass_rate"], summary["baseline_gate_pass_rate"])
+            self.assertTrue(usage_file.is_file(), "Harness must record trial tokens to usage ledger")
+            self.assertTrue(scorecard_path.is_file(), "Harness must write reproducible markdown scorecard")
+            sc_txt = scorecard_path.read_text(encoding="utf-8")
+            self.assertIn("trellis_analytics", sc_txt)
+            self.assertIn("Output Contract", sc_txt)
+
+        # --- [REQ-TRL-62] v1.0.0 Version Bump, Doc Drift Cleanup & Clean Snapshot Release Pipeline ---
+        self.assertEqual(__version__, "1.0.0")
+        pyproj_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('version = "1.0.0"', pyproj_txt)
+        changelog_txt = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## [1.0.0]", changelog_txt)
+
+        # Doc drift checks
+        tools_head = (REPO_ROOT / "trellis_mcp" / "tools.py").read_text(encoding="utf-8")[:300]
+        self.assertNotIn("8 callable", tools_head)
+        tm_txt = (REPO_ROOT / "docs" / "standards" / "trellis-threat-model.md").read_text(encoding="utf-8")
+        self.assertNotIn("--trusted-proxy", tm_txt)
+        self.assertIn("--trust-proxy", tm_txt)
+        claude_txt = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("32", claude_txt)
+        self.assertIn("19", claude_txt)
+        how_to_txt = (REPO_ROOT / "docs" / "how-to-use.md").read_text(encoding="utf-8")
+        self.assertNotIn('version="0.1"', how_to_txt)
+
+        # Clean Snapshot export script & SHA-pinned release workflow
+        export_ps1 = REPO_ROOT / "scripts" / "export-clean-snapshot.ps1"
+        release_yml = REPO_ROOT / ".github" / "workflows" / "release.yml"
+        self.assertTrue(export_ps1.is_file(), "Missing scripts/export-clean-snapshot.ps1")
+        self.assertTrue(release_yml.is_file(), "Missing .github/workflows/release.yml")
+
+        ps1_txt = export_ps1.read_text(encoding="utf-8")
+        self.assertIn("users.noreply.github.com", ps1_txt)
+        self.assertIn("tool_trellis_scan", ps1_txt)
+        self.assertIn("unittest", ps1_txt)
+        self.assertIn("--check", ps1_txt)
+
+        rel_txt = release_yml.read_text(encoding="utf-8")
+        self.assertIn("v*.*.*", rel_txt)
+        self.assertIn("trellis-mcp.pyz", rel_txt)
+        self.assertIn("SHA256SUMS", rel_txt)
+        self.assertIn("id-token: write", rel_txt)
+        sha_re = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+        for ref, comment in re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)(.*)$", rel_txt, re.MULTILINE):
+            self.assertRegex(ref, sha_re, f"Unpinned action in release.yml: {ref!r}")
+            self.assertIn("# v", comment)

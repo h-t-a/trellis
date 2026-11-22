@@ -22,7 +22,7 @@ metadata: {pack: data, tier: 2, quota_class: M, standards: [database-standard, s
 5. Verify zero test regressions across the database test suite.
 
 ## Deep Path
-- For dynamic filtering or search APIs, implement query-builder abstractions (Knex, SQLAlchemy `select()`, jOOQ).
+- For dynamic filtering, `ORDER BY` allowlists, or `IN`/`LIKE` patterns, consult [docs/references/db-sqli-patterns/README.md](../../../docs/references/db-sqli-patterns/README.md).
 
 ## Output Contract
 - **Answer:** Secure parameterized replacement code and identifier allowlist.

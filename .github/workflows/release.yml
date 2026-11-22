@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (dry-run when dispatched manually)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-release:
+    name: Build, Verify & Publish GitHub Release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches package __version__
+        shell: python
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          import os
+          from trellis_mcp import __version__
+          if os.environ.get("GITHUB_EVENT_NAME") == "push":
+              tag = os.environ.get("GITHUB_REF_NAME", "")
+              expected = f"v{__version__}"
+              assert tag == expected, f"Git tag {tag!r} does not match trellis_mcp.__version__ {expected!r}"
+          print(f"Verified release version: {__version__}")
+
+      - name: Run workspace doctor, secret scan, and full test suite
+        run: |
+          python -m trellis_mcp --check
+          python -c "import sys; from trellis_mcp.tools import tool_trellis_scan; res = tool_trellis_scan({'scan_deps': False}); txt = res['content'][0]['text']; print(txt); sys.exit(1 if '**FAIL**' in txt else 0)"
+          python -m unittest discover -s tests -v
+
+      - name: Build standalone .pyz, wheel/sdist, and SHA256SUMS
+        run: |
+          python -m pip install --upgrade pip build
+          mkdir -p dist
+          python -m trellis_mcp --build-pyz dist/trellis-mcp.pyz
+          python -m build --outdir dist
+          (cd dist && sha256sum trellis-mcp.pyz *.whl *.tar.gz > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Sign release artifacts with Ed25519 (optional when secret configured)
+        if: ${{ secrets.TRELLIS_RELEASE_SIGNING_KEY != '' }}
+        env:
+          SIGNING_KEY: ${{ secrets.TRELLIS_RELEASE_SIGNING_KEY }}
+        run: |
+          umask 077
+          KEY_PATH="$(mktemp)"
+          trap 'rm -f "$KEY_PATH"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$KEY_PATH"
+          ssh-keygen -Y sign -f "$KEY_PATH" -n trellis-bundle dist/trellis-mcp.pyz
+          ssh-keygen -Y sign -f "$KEY_PATH" -n trellis-bundle dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSETS=(dist/trellis-mcp.pyz dist/SHA256SUMS dist/*.whl dist/*.tar.gz)
+          if [ -f dist/trellis-mcp.pyz.sig ]; then
+            ASSETS+=(dist/trellis-mcp.pyz.sig dist/SHA256SUMS.sig)
+          fi
+          gh release create "${GITHUB_REF_NAME}" "${ASSETS[@]}" \
+            --title "Trellis ${GITHUB_REF_NAME}" \
+            --generate-notes
+
+  publish-pypi:
+    name: Publish to PyPI (Optional OIDC Trusted Publishing)
+    needs: build-and-release
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_PYPI_PUBLISH == 'true' }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/trellis-mcp
+    permissions:
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir dist
+
+      - name: Publish package to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
