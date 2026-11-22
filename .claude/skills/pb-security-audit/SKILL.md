@@ -1,10 +1,12 @@
 ---
 name: pb-security-audit
-description: Use when auditing code, configurations, and hooks against the Security Baseline. Not for functional testing or performance tuning.
-metadata: {pack: core, tier: 2, quota_class: M, standards: [security-baseline, ai-boundary]}
+description: Use when auditing code, hooks, and AI configs against Security Baseline (alias of pb-sec-review). Not for functional or performance testing.
+metadata: {pack: core, tier: 2, quota_class: M, standards: [security-baseline, ai-boundary], alias_of: pb-sec-review}
 ---
 
-# Skill: `/pb-security-audit` — Security & AI Boundary Audit
+# Skill: `/pb-security-audit` — Security & AI Boundary Audit (Alias of `/pb-sec-review`)
+
+> **Canonical Alias Notice:** `/pb-security-audit` is maintained for backward compatibility and delegates directly to [/pb-sec-review](../../../skills/security/pb-sec-review/SKILL.md).
 
 **Canonical Standards:**
 - [docs/standards/security-baseline.md](../../../docs/standards/security-baseline.md)
@@ -12,13 +14,9 @@ metadata: {pack: core, tier: 2, quota_class: M, standards: [security-baseline, a
 
 ## Execution Steps
 
-1. **Secret & Context Check (`trellis_scan`):**
-   - Verify no secrets, tokens, or credentials exist in `GEMINI.md`, `CLAUDE.md`, `.agents/`, `.claude/`, `.mcp.json`, or source code.
-   - Verify `.env.example` contains placeholders only and `.gitignore` excludes `.env`, `.trellis_keys.json`, `.trellis-audit.jsonl`, `CLAUDE.local.md`, and `settings.local.json`.
-2. **AI Boundary Check ([ai-boundary.md](../../../docs/standards/ai-boundary.md)):**
-   - Ensure no Tier 3 boundaries were crossed (no real customer/production data, no production deployments, no ledger sign-off by AI, no weakened tests).
-   - Flag all Tier 2 security-sensitive changes (auth, input validation, DB migrations, dependency upgrades, CI/CD) for human approval.
-3. **Permissions, Hooks & MCP Scope Check ([security-baseline.md](../../../docs/standards/security-baseline.md)):**
-   - Confirm MCP configs use minimum permissions (`DB_READONLY=true`) and `.claude/settings.json` deny rules + `PreToolUse` / `Stop` hooks are intact (`trellis_mcp_registry`).
-4. **Report Findings:**
+1. **Delegate to `/pb-sec-review`:**
+   - Follow all steps, zero-weaponization guardrails, and output contracts in [pb-sec-review](../../../skills/security/pb-sec-review/SKILL.md).
+2. **Baseline Quick-Checks (`trellis_scan`, `trellis_mcp_registry`):**
+   - Verify zero secrets/tokens/Luhn PANs in code or AI context files, verify `.gitignore` hygiene, confirm `DB_READONLY=true` and intact `.claude/settings.json` hooks, and flag any Tier 2/3 AI boundary risks.
+3. **Report Findings:**
    - Summarize results in [templates/walkthrough.md](../../../templates/walkthrough.md) grouped by **Critical (Tier 3 / Secret Leak)**, **Human Approval Required (Tier 2)**, and **Passed Baseline Controls**.

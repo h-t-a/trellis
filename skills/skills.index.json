@@ -188,6 +188,7 @@
     {
       "id": "pb-security-audit",
       "pack": "core",
+      "alias_of": "pb-sec-review",
       "triggers": ["security audit", "security baseline check", "ai boundary audit", "credential scan", "vulnerability scan"],
       "not_for": ["functional test", "unit test", "perf test"],
       "tier": 2,
@@ -284,6 +285,58 @@
       "tier": 2,
       "quota_class": "M",
       "standards": ["database-standard", "definition-of-done", "ai-boundary"],
+      "budget": {
+        "max_files": 5,
+        "max_tool_calls": 8
+      }
+    },
+    {
+      "id": "pb-sec-threat-model",
+      "pack": "security",
+      "triggers": ["threat model", "threat modeling", "stride", "trust boundaries", "abuse cases", "entry points", "attack surface"],
+      "not_for": ["code audit", "compliance mapping", "unit test", "database migration"],
+      "tier": 2,
+      "quota_class": "M",
+      "standards": ["threat-modeling", "security-baseline", "data-classification"],
+      "budget": {
+        "max_files": 5,
+        "max_tool_calls": 8
+      }
+    },
+    {
+      "id": "pb-sec-review",
+      "pack": "security",
+      "triggers": ["owasp top 10", "vulnerability review", "security code review", "ssrf", "broken access control", "authz", "sensitive data logging", "injection sinks"],
+      "not_for": ["compliance mapping", "threat modeling", "performance test", "unit test"],
+      "tier": 2,
+      "quota_class": "M",
+      "standards": ["security-baseline", "threat-modeling", "ai-boundary"],
+      "budget": {
+        "max_files": 6,
+        "max_tool_calls": 8
+      }
+    },
+    {
+      "id": "pb-sec-standards-map",
+      "pack": "security",
+      "triggers": ["owasp asvs", "nist ssdf", "nist 800-218", "iso 27001", "soc 2", "bian", "eu ai act", "compliance mapping", "standards map"],
+      "not_for": ["vulnerability review", "code audit", "threat modeling", "defense tests"],
+      "tier": 1,
+      "quota_class": "S",
+      "standards": ["threat-modeling", "security-baseline", "ai-boundary"],
+      "budget": {
+        "max_files": 4,
+        "max_tool_calls": 6
+      }
+    },
+    {
+      "id": "pb-sec-defense-tests",
+      "pack": "security",
+      "triggers": ["security defense tests", "negative security tests", "security regression tests", "malformed input rejection", "csrf defense", "authz blocks", "benign security"],
+      "not_for": ["owasp top 10", "threat modeling", "compliance mapping", "performance test"],
+      "tier": 2,
+      "quota_class": "M",
+      "standards": ["threat-modeling", "testing-standard", "security-baseline"],
       "budget": {
         "max_files": 5,
         "max_tool_calls": 8

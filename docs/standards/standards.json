@@ -86,6 +86,13 @@
         "1.0": "docs/standards/database-standard.md"
       }
     },
+    "threat-modeling": {
+      "version": "1.0",
+      "path": "docs/standards/threat-modeling.md",
+      "versions": {
+        "1.0": "docs/standards/threat-modeling.md"
+      }
+    },
     "spec-template": {
       "version": "0.1",
       "path": "templates/spec-template.md",
