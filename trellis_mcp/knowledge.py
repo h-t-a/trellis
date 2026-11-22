@@ -110,6 +110,20 @@ def _detect_doc_access_level(rel: str, raw: str) -> str:
     return "Public"
 
 
+def _detect_doc_trust(rel: str, raw: str) -> bool:
+    """Detect explicit untrusted provenance metadata or external/ directory markers ([REQ-TRL-48])."""
+    header = raw[:1200]
+    if re.search(r"\*\*Trust:\*\*\s*`?untrusted`?", header, re.IGNORECASE):
+        return False
+    if re.search(r"\*\*Untrusted:\*\*\s*`?true`?", header, re.IGNORECASE):
+        return False
+    cleaned_rel = rel.replace("\\", "/").lower().lstrip("/")
+    norm_rel = f"/{cleaned_rel}"
+    if "/external/" in norm_rel:
+        return False
+    return True
+
+
 def _collect_corpus_chunks(workspace_root: Path | None) -> list[dict[str, Any]]:
     root = workspace_root.resolve() if workspace_root and (workspace_root / "docs").exists() else PACKAGE_ROOT
     cache_key = str(root)
@@ -145,6 +159,7 @@ def _collect_corpus_chunks(workspace_root: Path | None) -> list[dict[str, Any]]:
         is_rca = "rca" in rel.lower()
         raw = fpath.read_text(encoding="utf-8", errors="ignore")
         access = _detect_doc_access_level(rel, raw)
+        trusted = _detect_doc_trust(rel, raw)
         paragraphs = [p.strip() for p in re.split(r"\n{2,}", raw) if len(p.strip()) >= 40]
         for idx, para in enumerate(paragraphs[:40]):
             chunks.append(
@@ -154,7 +169,7 @@ def _collect_corpus_chunks(workspace_root: Path | None) -> list[dict[str, Any]]:
                     "access_level": access,
                     "tenant": "default",
                     "is_rca": is_rca or ("rca" in para.lower() and "symptom" in para.lower()),
-                    "trusted": True,
+                    "trusted": trusted,
                     "text": para[:900],
                 }
             )
@@ -378,6 +393,11 @@ def tool_trellis_search_knowledge(
 
     clearance = str(args.get("caller_clearance", "Internal")).strip().lower()
     clearance_rank = _CLEARANCE_RANK.get(clearance, 1)
+    remote_mode = bool(args.get("_remote_mode", False))
+    auth_role = str(args.get("_auth_role", "")).strip().lower()
+    if remote_mode and auth_role != "admin" and clearance_rank > _CLEARANCE_RANK["internal"]:
+        clearance = "internal"
+        clearance_rank = _CLEARANCE_RANK["internal"]
     tenant = str(args.get("tenant", "default")).strip() or "default"
     top_k = max(1, min(int(args.get("top_k", 5)), 20))
     deduplicate = bool(args.get("deduplicate", False))

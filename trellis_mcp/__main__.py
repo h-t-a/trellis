@@ -20,7 +20,13 @@ from trellis_mcp.http_server import (
 )
 from trellis_mcp.installer import build_pyz_bundle, install_global, install_remote, sync_workspace
 from trellis_mcp.server import TrellisMCPServer
-from trellis_mcp.tools import PACKAGE_ROOT, tool_trellis_analytics, tool_trellis_doctor, tool_trellis_get_standard
+from trellis_mcp.tools import (
+    PACKAGE_ROOT,
+    create_re_authorization,
+    tool_trellis_analytics,
+    tool_trellis_doctor,
+    tool_trellis_get_standard,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -119,7 +125,50 @@ def main(argv: list[str] | None = None) -> int:
         "--scopes",
         type=str,
         default=None,
-        help="Comma-separated permitted MCP tool names for --generate-key (default: all tools) ([REQ-TRL-03]).",
+        help="Comma-separated permitted MCP tool names for --generate-key (member default: read-only allowlist; admin default: all tools) ([REQ-TRL-03, REQ-TRL-18]).",
+    )
+    parser.add_argument(
+        "--re-approve",
+        metavar="TARGET",
+        type=str,
+        default=None,
+        help="Human-only Tier 3 CLI: create and Ed25519-sign docs/re/<target>-authorization.md (+ .sig) ([REQ-TRL-46]).",
+    )
+    parser.add_argument(
+        "--artifact",
+        type=Path,
+        default=None,
+        help="Path to target binary/artifact file to SHA-256 hash for --re-approve ([REQ-TRL-46]).",
+    )
+    parser.add_argument(
+        "--basis",
+        type=str,
+        default=None,
+        help="Lawful ownership basis for --re-approve ([REQ-TRL-46]).",
+    )
+    parser.add_argument(
+        "--scope",
+        type=str,
+        default=None,
+        help="Authorized analysis scope for --re-approve ([REQ-TRL-46]).",
+    )
+    parser.add_argument(
+        "--isolation",
+        type=str,
+        default=None,
+        help="Lab isolation environment confirmation for --re-approve ([REQ-TRL-46]).",
+    )
+    parser.add_argument(
+        "--approver",
+        type=str,
+        default=None,
+        help="Named human approver for --re-approve ([REQ-TRL-46]).",
+    )
+    parser.add_argument(
+        "--signing-key",
+        type=Path,
+        default=None,
+        help="Path to human-held Ed25519 private key outside the workspace for --re-approve ([REQ-TRL-46]).",
     )
     parser.add_argument(
         "--allowed-origin",
@@ -366,6 +415,43 @@ def main(argv: list[str] | None = None) -> int:
         print(report["content"][0]["text"])
         return 1 if report.get("metadata", {}).get("verdict") == "EXCEEDED" else 0
 
+    if args.re_approve:
+        missing = [
+            flag
+            for flag, val in (
+                ("--artifact", args.artifact),
+                ("--basis", args.basis),
+                ("--scope", args.scope),
+                ("--isolation", args.isolation),
+                ("--approver", args.approver),
+                ("--signing-key", args.signing_key),
+            )
+            if not val
+        ]
+        if missing:
+            print(
+                f"Error: --re-approve requires {', '.join(missing)}.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            created = create_re_authorization(
+                target=args.re_approve,
+                artifact_path=args.artifact,
+                ownership_basis=args.basis,
+                authorized_scope=args.scope,
+                lab_isolation=args.isolation,
+                human_approver=args.approver,
+                expires_days=args.expires_days if args.expires_days is not None else 7,
+                signing_key=args.signing_key,
+                workspace_root=root,
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(created, indent=2))
+        return 0
+
     if args.rotate_key:
         store = TrellisKeyStore(resolved_keys_file)
         existing = store.find_active(args.rotate_key)
@@ -377,6 +463,7 @@ def main(argv: list[str] | None = None) -> int:
             label=str(existing.get("label") or args.rotate_key),
             role=str(existing.get("role") or "member"),
             expires_days=args.expires_days,
+            scopes=existing.get("scopes"),
         )
         created["rotated_from"] = existing.get("key_id")
         print(json.dumps(created, indent=2))

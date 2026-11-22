@@ -411,6 +411,7 @@
     {
       "id": "pb-re-document",
       "pack": "reverse",
+      "requires_authorization": true,
       "triggers": ["clean-room", "clean-room specification", "clean-room protocol", "mermaid sequence diagram", "legacy api signatures", "data contracts", "copyrighted decompiled"],
       "not_for": ["ownership basis", "lab isolation", "byte offset", "static disassembly"],
       "tier": 2,

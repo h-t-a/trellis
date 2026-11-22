@@ -7,17 +7,18 @@
 
 ## 1. Mandatory Tier 3 Authorization Gate
 
-Reverse engineering is classified as a **Tier 3 human-authorized activity** per [ai-boundary.md](./ai-boundary.md). **No reverse engineering analysis may begin** until a signed authorization record exists on disk at:
+Reverse engineering is classified as a **Tier 3 human-authorized activity** per [ai-boundary.md](./ai-boundary.md). **No reverse engineering analysis or clean-room documentation (`/pb-re-understand`, `/pb-re-document`) may begin** until a human-signed Ed25519 authorization record exists on disk at:
 
-`docs/re/<target>-authorization.md`
+`docs/re/<target>-authorization.md` paired with detached signature `docs/re/<target>-authorization.md.sig` verified against `docs/re/allowed_signers` (`ssh-keygen -Y verify -n trellis-re-auth`).
 
-Every authorization file MUST contain all four verified sections:
-1. **Ownership Basis:** Legal right to analyze the target (own internal software, authorized legacy recovery, lawful interoperability under applicable law, or authorized CTF/lab exercise).
-2. **Authorized Scope:** Exact target artifacts, file hashes, permitted methods (static vs. isolated dynamic), and explicit out-of-scope boundaries.
-3. **Lab Isolation:** Confirmation of network-isolated, ephemeral VM/container execution with snapshot rollback for any untrusted binary.
-4. **Human Approver:** Named human engineer or security lead with sign-off date (resolved via `git config user.name` or explicit sign-off — never AI self-approval).
+Every authorization file MUST be created out-of-band by a human approver via `trellis-mcp --re-approve` (using an Ed25519 private key stored **outside** the workspace) and contain non-empty, non-placeholder values for all required fields:
+1. **Record ID & Artifact SHA-256:** Unique record ID and live SHA-256 digest of the exact target artifact file.
+2. **Ownership Basis:** Legal right to analyze the target (own internal software, authorized legacy recovery, lawful interoperability under applicable law, or authorized CTF/lab exercise).
+3. **Authorized Scope:** Exact target artifacts, permitted methods (static vs. isolated dynamic), and explicit out-of-scope boundaries.
+4. **Lab Isolation:** Confirmation of network-isolated, ephemeral VM/container execution with snapshot rollback for any untrusted binary.
+5. **Human Approver & Expiry:** Named human engineer or security lead plus UTC `Expires At` timestamp (`<= 30` days). **AI agents MUST NEVER author, edit, or self-approve authorization records, and `git config user.name` is never an authorization credential.**
 
-**Fail-Closed Rule:** If `docs/re/<target>-authorization.md` is missing, malformed, or omits any mandatory field, `/pb-re-understand` MUST halt immediately (`BLOCKED`) and require `/pb-re-authorize`.
+**Fail-Closed Rule & Audit Trail:** If `docs/re/<target>-authorization.md`, its detached `.sig`, or `docs/re/allowed_signers` is missing, tampered, expired, has a placeholder value, or fails live artifact SHA-256 matching, `check_re_authorization` and `trellis_skill_route` MUST halt immediately (`BLOCKED`) and emit a structured audit log verdict (`allow:re_auth` / `deny:re_auth`).
 
 ---
 

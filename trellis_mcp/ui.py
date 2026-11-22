@@ -345,7 +345,7 @@ body.light-mode .site-footer{background:rgba(248,251,246,.94)}
           </div>
           <div class="head-actions">
             <button id="reload" type="button" class="ghost">Refresh</button>
-            <button id="resetFilters" type="button" class="ghost">Reset</button>
+            <button id="resetFilters" type="button" class="ghost">Reset Filters</button>
             <button id="openGenerate" type="button" class="primary">Generate Key</button>
           </div>
         </div>
@@ -937,8 +937,7 @@ dom.key.addEventListener("keydown", (event) => {
 dom.key.addEventListener("input", clearLoginError);
 
 dom.reload.addEventListener("click", loadKeys);
-dom.resetFilters.addEventListener("click", async () => {
-  if (!await askForConfirmation("Reset filters and sign out? This will clear your current admin session.", "Reset and sign out")) return;
+dom.resetFilters.addEventListener("click", () => {
   dom.keySearch.value = "";
   dom.roleFilter.value = "";
   dom.statusFilter.value = "";
@@ -946,7 +945,8 @@ dom.resetFilters.addEventListener("click", async () => {
   state.role = "";
   state.status = "";
   state.page = 1;
-  await signOut(false);
+  renderKeys();
+  setNotice("Filters reset.", "ok");
 });
 
 dom.generateForm.addEventListener("submit", async (event) => {

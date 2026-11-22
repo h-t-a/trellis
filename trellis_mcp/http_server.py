@@ -341,7 +341,9 @@ class TrellisKeyStore:
                     rec["label"] = new_label
                 if norm_role is not None:
                     rec["role"] = norm_role
-                    if norm_role == "member" and not rec.get("scopes"):
+                    if norm_role == "admin":
+                        rec["scopes"] = None
+                    elif norm_role == "member" and not rec.get("scopes"):
                         rec["scopes"] = list(DEFAULT_MEMBER_SCOPES)
                 self._save_records(records)
                 return self._sanitize_record(rec)
@@ -588,7 +590,7 @@ class TrellisHTTPServer:
             for h in os.environ.get("TRELLIS_ALLOWED_HOSTS", "").split(",")
             if h.strip()
         ]
-        host_allow: set[str] = set(_LOOPBACK_HOSTS) if _is_loopback_host(host) else set()
+        host_allow: set[str] = set(_LOOPBACK_HOSTS)
         if host.strip() and host.strip() not in ("0.0.0.0", "::"):
             host_allow.add(_strip_host_port(host))
         if self.public_url:
@@ -666,7 +668,10 @@ class TrellisHTTPServer:
             "latency_total_sec": 0.0,
         }
         self._key_usage: dict[str, dict[str, Any]] = {}
-        self.mcp_server = TrellisMCPServer(workspace_root=self.workspace_root)
+        self.mcp_server = TrellisMCPServer(
+            workspace_root=self.workspace_root,
+            audit_log=self.audit_logger.log_path,
+        )
 
         parent = self
 
@@ -1015,14 +1020,22 @@ class TrellisHTTPServer:
         return "; ".join(parts)
 
     def _host_allowed(self, headers: dict[str, str]) -> bool:
-        """Validate the HTTP Host header against configured/loopback allowlist to stop DNS rebinding ([REQ-TRL-21])."""
+        """Validate the HTTP Host header against configured/loopback allowlist to stop DNS rebinding ([REQ-TRL-21, REQ-TRL-49])."""
         raw_host = (headers.get("host") or "").strip()
         if not raw_host:
             return True
         if not self.allowed_hosts:
-            return True
+            return False
         hostname = _strip_host_port(raw_host)
         return hostname in self.allowed_hosts
+
+    def _effective_scheme(self, headers: dict[str, str], peer_ip: str = "127.0.0.1") -> str:
+        """Return effective request scheme, honoring X-Forwarded-Proto ONLY from trusted_proxies ([REQ-TRL-49])."""
+        if peer_ip in self.trusted_proxies:
+            xfp = (headers.get("x-forwarded-proto") or "").strip().lower()
+            if xfp in ("http", "https"):
+                return xfp
+        return self.scheme
 
     def _public_base_url(self, headers: dict[str, str], peer_ip: str = "127.0.0.1") -> str:
         """Resolve public server base URL from --public-url or validated Host/proxy headers ([REQ-TRL-21])."""
@@ -1034,17 +1047,19 @@ class TrellisHTTPServer:
         else:
             connect_host = "127.0.0.1" if self.host in ("0.0.0.0", "::") else self.host
             host_part = f"{connect_host}:{self.port}"
-        scheme = self.scheme
-        if peer_ip in self.trusted_proxies:
-            xfp = (headers.get("x-forwarded-proto") or "").strip().lower()
-            if xfp in ("http", "https"):
-                scheme = xfp
+        scheme = self._effective_scheme(headers, peer_ip=peer_ip)
         candidate = f"{scheme}://{host_part}"
         if not _SAFE_URL_RE.match(candidate):
             return self.base_url
         return candidate
 
-    def _csrf_ok(self, headers: dict[str, str], auth_source: str | None) -> bool:
+    def _csrf_ok(
+        self,
+        headers: dict[str, str],
+        auth_source: str | None,
+        *,
+        peer_ip: str = "127.0.0.1",
+    ) -> bool:
         if auth_source != "cookie":
             return True
         if (headers.get(_CSRF_HEADER) or "").strip() != "1":
@@ -1057,11 +1072,16 @@ class TrellisHTTPServer:
         if self.public_url and origin.rstrip("/") == self.public_url:
             return True
         host = (headers.get("host") or f"{self.host}:{self.port}").strip()
-        scheme = (headers.get("x-forwarded-proto") or self.scheme).strip().lower()
+        scheme = self._effective_scheme(headers, peer_ip=peer_ip)
         return origin.rstrip("/") == f"{scheme}://{host}"
 
-    def _origin_allowed(self, headers: dict[str, str]) -> bool:
-        """Validate Origin header on /mcp and /admin/* against explicit, public_url, or verified allowlisted Host ([REQ-TRL-01, REQ-TRL-21])."""
+    def _origin_allowed(
+        self,
+        headers: dict[str, str],
+        *,
+        peer_ip: str = "127.0.0.1",
+    ) -> bool:
+        """Validate Origin header on /mcp and /admin/* against explicit, public_url, or verified allowlisted Host ([REQ-TRL-01, REQ-TRL-21, REQ-TRL-49])."""
         origin = (headers.get("origin") or "").strip().rstrip("/")
         if not origin:
             return True
@@ -1072,19 +1092,19 @@ class TrellisHTTPServer:
             allowed.add(self.public_url)
         raw_host = (headers.get("host") or "").strip()
         if raw_host and self._host_allowed(headers):
-            scheme = (headers.get("x-forwarded-proto") or self.scheme).strip().lower()
-            allowed.update({f"{scheme}://{raw_host}", f"http://{raw_host}", f"https://{raw_host}"})
+            scheme = self._effective_scheme(headers, peer_ip=peer_ip)
+            allowed.update({f"{scheme}://{raw_host}", f"{self.scheme}://{raw_host}"})
         if _is_loopback_host(self.host):
-            allowed.update(
-                {
-                    f"http://127.0.0.1:{self.port}",
-                    f"http://localhost:{self.port}",
-                    f"https://127.0.0.1:{self.port}",
-                    f"https://localhost:{self.port}",
-                    "http://127.0.0.1",
-                    "http://localhost",
-                }
-            )
+            scheme = self._effective_scheme(headers, peer_ip=peer_ip)
+            for sc in (self.scheme, scheme):
+                allowed.update(
+                    {
+                        f"{sc}://127.0.0.1:{self.port}",
+                        f"{sc}://localhost:{self.port}",
+                        f"{sc}://127.0.0.1",
+                        f"{sc}://localhost",
+                    }
+                )
         return origin in allowed
 
     def _evict_auth_state_locked(self, now: float) -> None:
@@ -1307,6 +1327,29 @@ class TrellisHTTPServer:
                 FAVICON_ICO,
             )
 
+        host_protected = (
+            clean_path in ("/mcp", "/install.sh", "/bundle.json", "/metrics", "/admin")
+            or clean_path.startswith("/admin/")
+        )
+        if host_protected and not self._host_allowed(norm_headers):
+            return _json_resp(
+                403,
+                {
+                    "error": "Forbidden",
+                    "message": "Request Host header is not in the Trellis server allowlist ([REQ-TRL-21, REQ-TRL-49]).",
+                },
+            )
+
+        origin_protected = clean_path in ("/mcp", "/admin") or clean_path.startswith("/admin/")
+        if origin_protected and not self._origin_allowed(norm_headers, peer_ip=peer_ip):
+            return _json_resp(
+                403,
+                {
+                    "error": "Forbidden",
+                    "message": "Request Origin is not in the Trellis server allowlist ([REQ-TRL-01, REQ-TRL-49]).",
+                },
+            )
+
         if method == "GET" and clean_path in ("/admin", "/admin/dashboard"):
             nonce = secrets.token_urlsafe(16)
             raw = DASHBOARD_HTML.replace("__NONCE__", nonce).encode("utf-8")
@@ -1360,6 +1403,18 @@ class TrellisHTTPServer:
                     extra_headers={"Cache-Control": "no-store"},
                 )
             if method == "POST":
+                retry_after = self._is_locked_out(client_ip)
+                if retry_after is not None:
+                    if audit_ctx is not None:
+                        audit_ctx["decision"] = "deny:lockout"
+                    return _json_resp(
+                        429,
+                        {
+                            "error": "Too Many Requests",
+                            "message": "Authentication temporarily locked out after repeated failures ([REQ-TRL-03, REQ-TRL-49]).",
+                        },
+                        extra_headers={"Retry-After": str(retry_after)},
+                    )
                 try:
                     req_data = json.loads(body.decode("utf-8") if body else "{}")
                 except json.JSONDecodeError as exc:
@@ -1367,6 +1422,9 @@ class TrellisHTTPServer:
                 candidate = str(req_data.get("api_key", "")).strip()
                 identity = self._authenticate_token(candidate)
                 if identity is None:
+                    self._record_auth_failure(client_ip)
+                    if audit_ctx is not None:
+                        audit_ctx["decision"] = "deny:session_auth"
                     return _json_resp(
                         401,
                         {
@@ -1378,6 +1436,11 @@ class TrellisHTTPServer:
                         },
                     )
                 if identity[0] != "admin":
+                    self._record_auth_failure(client_ip)
+                    if audit_ctx is not None:
+                        audit_ctx["role"] = identity[0]
+                        audit_ctx["key_id"] = identity[1]
+                        audit_ctx["decision"] = "deny:session_role"
                     return _json_resp(
                         403,
                         {
@@ -1385,12 +1448,17 @@ class TrellisHTTPServer:
                             "message": "Administrator API key required for dashboard access.",
                         },
                     )
+                self._clear_auth_failures(client_ip)
                 token, expires = self._create_session_token(identity)
                 max_age = max(1, expires - int(time.time()))
                 expires_at = datetime.fromtimestamp(
                     expires, timezone.utc
                 ).strftime("%Y-%m-%dT%H:%M:%SZ")
                 self._record_key_usage(identity, clean_path)
+                if audit_ctx is not None:
+                    audit_ctx["role"] = identity[0]
+                    audit_ctx["key_id"] = identity[1]
+                    audit_ctx["decision"] = "allow:session_login"
                 return _json_resp(
                     200,
                     {
@@ -1406,10 +1474,22 @@ class TrellisHTTPServer:
                     },
                 )
             if method == "DELETE":
+                if not self._csrf_ok(norm_headers, "cookie", peer_ip=peer_ip):
+                    if audit_ctx is not None:
+                        audit_ctx["decision"] = "deny:session_csrf"
+                    return _json_resp(
+                        403,
+                        {
+                            "error": "Forbidden",
+                            "message": "Missing or invalid X-Trellis-CSRF header for session sign-out ([REQ-TRL-49]).",
+                        },
+                    )
                 session_token = self._cookie_value(
                     cookie_hdr, self.session_cookie_name
                 )
                 self._revoke_session_token(session_token)
+                if audit_ctx is not None:
+                    audit_ctx["decision"] = "allow:session_logout"
                 return _json_resp(
                     200,
                     {"status": "signed_out"},
@@ -1420,28 +1500,6 @@ class TrellisHTTPServer:
                 )
             return _json_resp(
                 405, {"error": f"Method not allowed on /admin/session: {method}"}
-            )
-
-        if (clean_path == "/mcp" or clean_path.startswith("/admin/") or clean_path == "/install.sh") and not self._host_allowed(
-            norm_headers
-        ):
-            return _json_resp(
-                403,
-                {
-                    "error": "Forbidden",
-                    "message": "Request Host header is not in the Trellis server allowlist ([REQ-TRL-21]).",
-                },
-            )
-
-        if (clean_path == "/mcp" or clean_path.startswith("/admin/")) and not self._origin_allowed(
-            norm_headers
-        ):
-            return _json_resp(
-                403,
-                {
-                    "error": "Forbidden",
-                    "message": "Request Origin is not in the Trellis server allowlist ([REQ-TRL-01]).",
-                },
             )
 
         retry_after = self._is_locked_out(client_ip)
@@ -1631,7 +1689,10 @@ class TrellisHTTPServer:
                     pass
                 raise
 
-            self.mcp_server = TrellisMCPServer(workspace_root=target_pyz)
+            self.mcp_server = TrellisMCPServer(
+                workspace_root=target_pyz,
+                audit_log=self.audit_logger.log_path,
+            )
             with self._bundle_cache_lock:
                 self._bundle_digest_cache = None
                 self._bundle_digest_ts = 0.0
@@ -1661,7 +1722,7 @@ class TrellisHTTPServer:
                     },
                 )
             if method in ("POST", "DELETE", "PATCH") and not self._csrf_ok(
-                norm_headers, auth_source
+                norm_headers, auth_source, peer_ip=peer_ip
             ):
                 return _json_resp(
                     403,
@@ -1851,6 +1912,15 @@ class TrellisHTTPServer:
                 caller_role=role,
                 remote_mode=True,
             )
+            if (
+                audit_ctx is not None
+                and isinstance(response, dict)
+                and isinstance(response.get("result"), dict)
+                and "authorized" in response["result"]
+            ):
+                audit_ctx["decision"] = (
+                    "allow:re_auth" if response["result"]["authorized"] else "deny:re_auth"
+                )
             if response is None:
                 return 202, {"Content-Length": "0"}, b""
             return _json_resp(200, response)
@@ -1903,7 +1973,8 @@ class TrellisHTTPServer:
 
     def shutdown(self) -> None:
         _ACTIVE_SERVERS.pop(self.base_url, None)
-        self._httpd.shutdown()
+        if self._thread is not None and self._thread.is_alive():
+            self._httpd.shutdown()
         self._httpd.server_close()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2)
