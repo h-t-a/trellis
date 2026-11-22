@@ -380,6 +380,46 @@
         "max_files": 5,
         "max_tool_calls": 8
       }
+    },
+    {
+      "id": "pb-re-authorize",
+      "pack": "reverse",
+      "triggers": ["authorize reverse engineering", "ownership basis", "lab isolation", "authorization file", "docs/re", "re authorization", "human approver sign-off"],
+      "not_for": ["disassembly", "decompiled block", "clean-room", "mermaid sequence"],
+      "tier": 3,
+      "quota_class": "S",
+      "standards": ["re-policy", "ai-boundary", "security-baseline"],
+      "budget": {
+        "max_files": 2,
+        "max_tool_calls": 4
+      }
+    },
+    {
+      "id": "pb-re-understand",
+      "pack": "reverse",
+      "requires_authorization": true,
+      "triggers": ["reverse engineer", "legacy binary", "static disassembly", "static analysis", "hypothesis log", "decompiled block", "byte offset", "symbol table", "static before dynamic"],
+      "not_for": ["ownership basis", "authorization file", "clean-room", "copyrighted decompiled"],
+      "tier": 3,
+      "quota_class": "L",
+      "standards": ["re-policy", "ai-boundary", "rca-playbook"],
+      "budget": {
+        "max_files": 6,
+        "max_tool_calls": 10
+      }
+    },
+    {
+      "id": "pb-re-document",
+      "pack": "reverse",
+      "triggers": ["clean-room", "clean-room specification", "clean-room protocol", "mermaid sequence diagram", "legacy api signatures", "data contracts", "copyrighted decompiled"],
+      "not_for": ["ownership basis", "lab isolation", "byte offset", "static disassembly"],
+      "tier": 2,
+      "quota_class": "M",
+      "standards": ["re-policy", "documentation-standard", "definition-of-done"],
+      "budget": {
+        "max_files": 5,
+        "max_tool_calls": 6
+      }
     }
   ]
 }

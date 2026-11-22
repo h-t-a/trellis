@@ -25,6 +25,7 @@ Every foundational and `SPEC-001` component required for local development, cros
 | `[x]` | **`[REQ-P3-01..07]`** | **IDE Bridge, Provenance, Analytics & Admin Dashboard UI:** Added `--emit-config` (`vscode`, `jetbrains`, `cursor`, `windsurf`, `claude`), `--sync-cache` + `trellis_verify`, `--usage-report` / `trellis_analytics`, and the browser Admin Dashboard ([`ui.py`](../trellis_mcp/ui.py), [`branding.py`](../trellis_mcp/branding.py)) with 15-minute `HttpOnly` sessions, `X-Trellis-CSRF`, nonce-CSP, key editing (`PATCH`), search/filters, and light/dark themes. | `test_req_p3_01_*` .. `test_req_p3_07_*` |
 | `[x]` | **`[REQ-TRL-01..15]`** | **`SPEC-001` Hardening, Multi-AI Router, vMF Search & 17 `/pb-*` Unified Skills:** Added `127.0.0.1` loopback bind default, `Origin` allowlist (`403`), `429` auth lockout, per-key tool `--scopes`, redacted JSONL `--audit-log`, MCP `protocolVersion` negotiation, Luhn/JWT/NRC/IBAN redaction, vMF `trellis_search_knowledge`, `trellis_route_model` + [`ai-bom.json`](./standards/ai-bom.json), `trellis_pipeline`, `trellis_synthesize`, A2A `/.well-known/agent.json`, and 17 `/pb-*` skills served over MCP `prompts/*`. | `test_spec_001_upgrades.py` (`12` tests) |
 | `[x]` | **`[REQ-TRL-17..30]`** | **`SPEC-002` Security Hardening, Supply-Chain Defense, Threat Model & CI:** Added remote write blocks (`save_to_file`, `auto_fix`), path containment (`_is_within_root()`), read-only member scopes allowlist, deploy signing key separation, non-loopback TLS enforcement, DNS-rebinding protection, signed remote bundle installer, rolling TTL rate/lockout maps, VM script hardening, OSS scrubbing, CI pipeline on Python 3.9-3.13, data-driven verified AI-BOM, vMF vs BM25 benchmark, and STRIDE threat model ([`threat-model.md`](./standards/threat-model.md)). | `test_security_hardening_spec_002.py` (`14` tests), `test_vmf_bm25_benchmark.py` |
+| `[x]` | **`[REQ-TRL-31..45]`** | **`SPEC-003` Modular Skill Packs, Index Router, Linter & Golden Evals:** Restructured 32 `/pb-*` skills into 5 canonical packs (`skills/{core,data,security,network,reverse}/`), added `skills/skills.index.json`, `trellis_skill_route` tool, `--packs` installer filter, $\le 40$-line card linter in `trellis_doctor`, 4 canonical standards ([`database-standard.md`](./standards/database-standard.md), [`threat-modeling.md`](./standards/threat-modeling.md), [`network-standard.md`](./standards/network-standard.md), [`re-policy.md`](./standards/re-policy.md)), and programmatic Tier 3 RE authorization gate (`check_re_authorization`). | `test_skill_architecture.py` (`4` tests), `tests/skill_evals/` (`12` tests) |
 
 ---
 
@@ -64,7 +65,7 @@ Complete these steps **once** on your Windows VM (`<vm-ip>`, `<domain>\<vm-user>
 
 ## 3. Recurring Deployment Progress Checklist (For Every Local Change)
 
-Every time you update a standard in `docs/standards/`, edit a skill in `.agents/skills/`, or modify Python code in `trellis_mcp/` in your local clone (`<REPO_ROOT>`), follow this **5-step checklist**:
+Every time you update a standard in `docs/standards/`, edit a skill in `skills/<pack>/`, or modify Python code in `trellis_mcp/` in your local clone (`<REPO_ROOT>`), follow this **5-step checklist**:
 
 ```mermaid
 flowchart LR

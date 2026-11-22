@@ -507,6 +507,9 @@ class TestSpec001Upgrades(unittest.TestCase):
             "pb-net-diagnose",
             "pb-net-review",
             "pb-net-design",
+            "pb-re-authorize",
+            "pb-re-understand",
+            "pb-re-document",
         }
         # Confirm no duplicate standalone code-review folder remains and all skills use pb-*
         skill_dirs = {p.parent.name for p in (REPO_ROOT / ".agents" / "skills").glob("*/SKILL.md")}

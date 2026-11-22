@@ -1,6 +1,6 @@
 # Trellis (`trellis-mcp`) — Open-Source Multi-AI Engineering Standard & MCP Control Plane
 
-**Version:** `v0.1.0` (`SPEC-001` + `SPEC-002` Public OSS Hardening)  
+**Version:** `v0.1.0` (`SPEC-001` + `SPEC-002` Public OSS Hardening + `SPEC-003` Modular Skill Packs)  
 **Primary Tools Supported:** **Antigravity IDE**, **Claude Code**, **VS Code**, **JetBrains**, **Cursor**, and **Windsurf** (via `--emit-config`)  
 **Canonical Source of Truth:** [`docs/standards/`](./docs/standards/) & [`docs/specs/001-secure-multi-ai-trellis.md`](./docs/specs/001-secure-multi-ai-trellis.md)  
 **Zero-Dependency MCP Server & Installer:** [`trellis_mcp/`](./trellis_mcp/) (`python -m trellis_mcp`, optional `[knowledge]` extra for `numpy`)
@@ -9,11 +9,11 @@
 
 ## 1. Purpose
 
-**Trellis** (`trellis-mcp`) is a version-controlled engineering playbook, cross-IDE skill bundle (18 unified `/pb-*` skills), and zero-dependency **Model Context Protocol (MCP)** control plane for agentic and multi-AI software engineering:
+**Trellis** (`trellis-mcp`) is a version-controlled engineering playbook, modular cross-IDE skill bundle (32 unified `/pb-*` skills across 5 domain packs), and zero-dependency **Model Context Protocol (MCP)** control plane for agentic and multi-AI software engineering:
 
 1. **Consistency:** Every project—and every **Software Engineer**—follows the same quality bar when building with **AI agents, foundation models, RAG pipelines, subagents, and MCP tools**.
 2. **Skill Growth:** Working with AI agents makes engineers and architects stronger (critical review of architectural/implementation plans, failing tests first, turning mistakes into explicit rules), not weaker.
-3. **Single Source of Truth Across IDEs & MCP:** Teams share one canonical set of standards (`docs/standards/`) and **18 unified `/pb-*` Agent Skills** (`.agents/skills/pb-*/SKILL.md`, synced to `.claude/skills/` & `.claude/commands/`, and served directly via MCP `prompts/list` & `prompts/get`).
+3. **Single Source of Truth Across IDEs & MCP:** Teams share one canonical set of standards (`docs/standards/`) and **32 unified `/pb-*` Agent Skills** (`skills/<pack>/pb-*/SKILL.md`, indexed in `skills/skills.index.json`, mirrored to `.agents/skills/`, `.claude/skills/` & `.claude/commands/`, and served directly via MCP `prompts/list` & `prompts/get`).
 4. **Structured Lifecycle & Multi-AI Governance:** Every significant change follows `Plan -> Implement -> Verify -> Review` backed by Tier 2 human approval gates, loop halts, cross-model reviewer separation, data-classification routing (`Public` / `Internal` / `Confidential` / `Restricted`), and redacted JSONL audit logs.
 5. **Centralized or Loopback Hosting (Zero Git Clone):** Run `trellis-mcp` safely on localhost (`127.0.0.1` default with `Origin` allowlist & `429` auth lockout) or host centrally on a team VM with HTTPS/TLS, signed `.pyz` deploys, Admin Dashboard (`HttpOnly` cookie + CSRF), and per-key tool `scopes`.
 
@@ -37,36 +37,45 @@ trellis/
 ├── trellis_mcp/                     # Zero-dependency Python MCP Control Plane & Installer
 │   ├── __init__.py                  # Package version (0.1.0)
 │   ├── __main__.py                  # CLI (--serve-http, --emit-config, --sync-cache, --usage-report, --scopes, --rotate-key, etc.)
-│   ├── server.py                    # JSON-RPC 2.0 MCP server (18 tools, 18 /pb-* prompts, protocolVersion negotiation)
+│   ├── server.py                    # JSON-RPC 2.0 MCP server (19 tools, 32 /pb-* prompts, protocolVersion negotiation)
 │   ├── http_server.py               # Multi-threaded HTTP MCP/A2A server, hashed key store, Origin check, lockout, sessions
 │   ├── ui.py                        # Admin Dashboard SPA HTML/CSS/JS (dark/light themes, filters, pagination, key modals)
 │   ├── branding.py                  # Embedded Trellis favicon asset for the Admin Dashboard
 │   ├── editors.py                   # MCP config generator for VS Code, JetBrains, Cursor, Windsurf & Claude Code
-│   ├── tools.py                     # Core governance tools + Luhn PAN, JWT, Myanmar NRC/phone, IBAN, prompt-wrap guards
+│   ├── tools.py                     # Core governance tools, skill linter, skill router, Tier 3 RE auth gate & redaction guards
 │   ├── audit.py                     # Redacted JSONL request/tool audit logger (TrellisAuditLogger)
 │   ├── knowledge.py                 # vMF hyperspherical search, (cosine, kappa) confidence, anomaly gate, drift, Canary, RCA dedup
 │   ├── router.py                    # Tier & data-classification multi-AI model router + LiteLLM config generator
 │   ├── pipeline.py                  # pb-pipeline state machine, loop detection, trellis_synthesize & A2A agent card
-│   └── installer.py                 # Workspace sync, global installer, zero-clone remote installer, single-file .pyz builder
+│   └── installer.py                 # Pack-aware workspace sync, global installer (--packs), remote installer & .pyz builder
+├── skills/                          # SINGLE SOURCE OF TRUTH for 32 modular /pb-* skills (<=40 lines each)
+│   ├── skills.index.json            # Deterministic routing manifest (triggers, not_for, tier, quota_class, standards, budget)
+│   ├── core/                        # 18 lifecycle, governance, git, docs, testing & multi-AI skills
+│   ├── data/                        # 4 database skills (pb-db-erd, pb-db-sqli-defense, pb-db-review, pb-db-migration)
+│   ├── security/                    # 4 cybersecurity skills (pb-sec-threat-model, pb-sec-review, pb-sec-standards-map, pb-sec-defense-tests)
+│   ├── network/                     # 3 networking skills (pb-net-diagnose, pb-net-review, pb-net-design)
+│   └── reverse/                     # 3 authorized RE skills (pb-re-authorize, pb-re-understand, pb-re-document)
 ├── tests/
 │   ├── test_trellis_mcp.py          # Core MCP, HTTP, RBAC, P2/P3 requirement tests ([REQ-MCP-01..10], [REQ-P2/P3-*])
-│   ├── test_spec_001_upgrades.py    # SPEC-001 hardening, vMF, router, pipeline, synthesis & skill sync tests ([REQ-TRL-01..15])
+│   ├── test_spec_001_upgrades.py    # SPEC-001 hardening, vMF, router, pipeline, synthesis & skill sync tests ([REQ-TRL-01..16])
 │   ├── test_security_hardening_spec_002.py # SPEC-002 write isolation, path containment, deploy key, TLS & CI tests ([REQ-TRL-17..30])
-│   └── test_vmf_bm25_benchmark.py   # Retrieval benchmark suite: vMF hyperspherical vs Okapi BM25 ([REQ-TRL-29])
+│   ├── test_skill_architecture.py   # SPEC-003 pack index, doctor linter, router & pack sync tests ([REQ-TRL-31..33])
+│   ├── test_vmf_bm25_benchmark.py   # Retrieval benchmark suite: vMF hyperspherical vs Okapi BM25 ([REQ-TRL-29])
+│   └── skill_evals/                 # Golden routing, schema & gate evaluations for data/security/network/reverse packs ([REQ-TRL-34..45])
 ├── .agents/                         # Antigravity IDE configuration
 │   ├── mcp_config.json              # Workspace MCP configuration for Antigravity IDE
 │   ├── skills.json                  # Skills manifest pointing to .agents/skills
 │   ├── rules/                       # Modular rules with YAML trigger frontmatter
-│   └── skills/                      # 18 canonical /pb-* skills (SKILL.md) synced across platforms & MCP prompts
+│   └── skills/                      # 32 mirrored /pb-* skills (generated via --sync-workspace)
 ├── .claude/                         # Claude Code configuration
 │   ├── settings.json                # Hardened deny baseline (.trellis_keys.json, ~/.ssh, exfil) + wired PreToolUse/Stop hooks
 │   ├── rules/                       # Modular rules pointing to docs/standards/
-│   ├── commands/                    # 18 mirrored /pb-* slash commands for Claude Code CLI
-│   ├── skills/                      # 18 mirrored SKILL.md bundles (synced via --sync-workspace)
+│   ├── commands/                    # 32 mirrored /pb-* slash commands for Claude Code CLI
+│   ├── skills/                      # 32 mirrored SKILL.md bundles (synced via --sync-workspace)
 │   ├── agents/                      # Read-only code-reviewer & security-auditor, plus test-writer
 │   └── hooks/                       # validate-bash.sh, secret-scan.sh, run-tests.sh
 ├── docs/
-│   ├── specs/                       # Approved feature specs (001-secure-multi-ai-trellis.md)
+│   ├── specs/                       # Approved feature specs (001-secure-multi-ai-trellis.md, 002-security-hardening.md)
 │   ├── standards/                   # SINGLE SOURCE OF TRUTH (Canonical Standards & Registries)
 │   │   ├── testing-standard.md
 │   │   ├── performance-sla.md
@@ -76,6 +85,11 @@ trellis/
 │   │   ├── definition-of-done.md
 │   │   ├── ai-boundary.md
 │   │   ├── security-baseline.md
+│   │   ├── threat-model.md          # Trellis control-plane STRIDE threat model ([REQ-TRL-30])
+│   │   ├── threat-modeling.md       # Feature STRIDE, compliance crosswalk & zero-weaponization standard ([REQ-TRL-37])
+│   │   ├── database-standard.md     # SQLi defense, indexing, pooling & Expand/Contract migrations ([REQ-TRL-34])
+│   │   ├── network-standard.md      # Diagnostic ladder, default-deny firewall, TLS & resilience ([REQ-TRL-40])
+│   │   ├── re-policy.md             # Tier 3 RE authorization gate, lab isolation & clean-room policy ([REQ-TRL-43])
 │   │   ├── git-convention.md
 │   │   ├── data-classification.md
 │   │   ├── documentation-standard.md
@@ -96,7 +110,7 @@ trellis/
 
 ## 3. `trellis-mcp` Tools, Skills, Prompts & A2A Endpoints
 
-### 3.1 Callable MCP Tools (`18` tools)
+### 3.1 Callable MCP Tools (`19` tools)
 
 | Tool Name | Requirement | Description |
 | :--- | :--- | :--- |
@@ -107,7 +121,7 @@ trellis/
 | `trellis_enhance` | `[REQ-MCP-02]` (`F10`) | Computes Little's Law concurrency ($\text{VUs} = \text{TPS} \times (R + Z)$), CPU/Memory Big-O, and I/O round-trip complexity. |
 | `trellis_handoff` | `[REQ-MCP-02]` | Generates a compact ($\le 25$-line) session state handoff packet before `/clear` or context split. |
 | `trellis_review` | `[REQ-MCP-02]` | Audits a unified git diff and commit message against Story DoD, test-weakening prohibitions, secret patterns, Conventional Commits, and `[REQ-NNN-XX]` traceability. |
-| `trellis_doctor` | `[REQ-MCP-02]` (`F02`), `[REQ-P2-06]` | Validates rules, skill budgets, JSON configs, skill mirror parity, and broken links (with `auto_fix` / `dry_run`). |
+| `trellis_doctor` | `[REQ-MCP-02]`, `[REQ-P2-06]`, `[REQ-TRL-32]` | Validates rules, $\le 40$-line skill card schema, standards links, trigger uniqueness, JSON configs, skill mirror parity, and broken links. |
 | `trellis_test` | `[REQ-P2-01]` | Generates failing `[REQ-NNN-XX]` test skeletons for Python, TypeScript, Java, and C#. |
 | `trellis_scan` | `[REQ-P2-02]`, `[REQ-TRL-05]` | Scans for Luhn-valid PANs, JWTs, Myanmar NRCs, regional phones, IBANs, and credentials (plus optional `pip-audit`). |
 | `trellis_classify` | `[REQ-P2-03]` | Classifies content into `Public` / `Internal` / `Confidential` / `Restricted` and gates AI prompts/logs. |
@@ -118,24 +132,30 @@ trellis/
 | `trellis_route_model` | `[REQ-TRL-11]` | Selects legally usable cloud vs strict on-prem open-weight models by tier & data classification (and emits LiteLLM config). |
 | `trellis_pipeline` | `[REQ-TRL-12]` | Enforces stage transitions (`discover` -> `done`), Tier 2 human approval gates, 3-strike loop halts, and cross-model reviewer separation. |
 | `trellis_synthesize` | `[REQ-TRL-13]` | Compares multi-AI responses into explicit **Agreements** and **Divergences** without silent majority voting. |
+| `trellis_skill_route` | `[REQ-TRL-33]`, `[REQ-TRL-43]` | Deterministically routes tasks to the optimal skill card, pack, and gate using `skills/skills.index.json` (and enforces Tier 3 RE authorization gates). |
 
-### 3.2 Unified Slash Skills & MCP Prompts (`18` canonical `/pb-*` skills)
-Every workflow playbook is stored canonically in `.agents/skills/pb-*/SKILL.md`, automatically mirrored to `.claude/skills/` and `.claude/commands/pb-*.md` (`--sync-workspace`), **and exposed directly through the MCP server (`prompts/list` & `prompts/get`)**:
-- **Core Lifecycle:** `/pb-plan`, `/pb-spec`, `/pb-pipeline`, `/pb-rca`, `/pb-enhance`, `/pb-handoff`, `/pb-review` (unified Pre-PR & Code Review), `/pb-release-check`
-- **Multi-AI & Knowledge:** `/pb-route`, `/pb-synthesize`, `/pb-knowledge`
-- **Engineering, Git, Docs & Governance:** `/pb-git-convention`, `/pb-doc`, `/pb-data-classification`, `/pb-mcp-audit`, `/pb-test-writer`, `/pb-security-audit`, `/pb-perf-test`
+### 3.2 Modular Skill Packs & MCP Prompts (`32` canonical `/pb-*` skills across 5 packs)
+Every workflow skill card is stored canonically in `skills/<pack>/pb-*/SKILL.md` ($\le 40$ lines each), indexed in `skills/skills.index.json`, automatically mirrored to `.agents/skills/`, `.claude/skills/`, and `.claude/commands/pb-*.md` (`--sync-workspace`), **and exposed directly through the MCP server (`prompts/list` & `prompts/get`)**:
+- **`core` (18 skills):** `/pb-plan`, `/pb-spec`, `/pb-pipeline`, `/pb-rca`, `/pb-enhance`, `/pb-handoff`, `/pb-review`, `/pb-release-check`, `/pb-route`, `/pb-synthesize`, `/pb-knowledge`, `/pb-git-convention`, `/pb-doc`, `/pb-data-classification`, `/pb-mcp-audit`, `/pb-test-writer`, `/pb-perf-test`, `/pb-security-audit` (backward-compatible alias of `/pb-sec-review`)
+- **`data` (4 skills):** `/pb-db-erd`, `/pb-db-sqli-defense`, `/pb-db-review`, `/pb-db-migration`
+- **`security` (4 skills):** `/pb-sec-threat-model`, `/pb-sec-review`, `/pb-sec-standards-map`, `/pb-sec-defense-tests`
+- **`network` (3 skills):** `/pb-net-diagnose`, `/pb-net-review`, `/pb-net-design`
+- **`reverse` (3 skills, Tier 3 auth gate):** `/pb-re-authorize`, `/pb-re-understand`, `/pb-re-document`
 
 ### 3.3 How to Use Trellis (Task-to-Tool Quick Guide)
 See the full workflow & JSON/CLI examples in **[How to Use Trellis (`docs/how-to-use.md`)](./docs/how-to-use.md)**:
 
 | Goal | Use Slash Skill / IDE Mode | Calls MCP Tool(s) |
 | :--- | :--- | :--- |
+| **Route Any Task to the Best Skill** | `trellis_skill_route` | `trellis_skill_route` |
 | **Deep Research & Multi-AI Analysis** | `/pb-knowledge`, `/pb-route`, `/pb-synthesize` + IDE `/boost` | `trellis_search_knowledge`, `trellis_route_model`, `trellis_synthesize` |
 | **Plan & Spec a Feature (`Class M/L`)** | `/grill-me` -> `/pb-plan` -> `/pb-spec` | `trellis_budget`, `trellis_spec`, `trellis_pipeline` |
 | **Debug Bugs & Slow Endpoints** | `/pb-rca`, `/pb-enhance`, `/pb-perf-test` | `trellis_rca`, `trellis_enhance` |
-| **Write `[REQ-NNN-XX]` Tests First** | `/pb-test-writer` | `trellis_test` |
-| **Check PII, Secrets & Supply Chain** | `/pb-data-classification`, `/pb-security-audit`, `/pb-mcp-audit` | `trellis_classify`, `trellis_scan`, `trellis_mcp_registry`, `trellis_verify`, `trellis_analytics` |
-| **Audit / Scaffold Docs, Commit, Review & Handoff** | `/pb-doc`, `/pb-git-convention`, `/pb-review`, `/pb-release-check`, `/pb-handoff` | `trellis_get_standard`, `trellis_review`, `trellis_doctor`, `trellis_handoff` |
+| **Database ERD, SQLi Defense & Migrations** | `/pb-db-erd`, `/pb-db-sqli-defense`, `/pb-db-review`, `/pb-db-migration` | `trellis_get_standard`, `trellis_skill_route`, `trellis_test` |
+| **Threat Modeling, Security Review & Compliance** | `/pb-sec-threat-model`, `/pb-sec-review`, `/pb-sec-standards-map`, `/pb-sec-defense-tests` | `trellis_classify`, `trellis_scan`, `trellis_mcp_registry`, `trellis_verify` |
+| **Network Triage, Firewall Audits & Design** | `/pb-net-diagnose`, `/pb-net-review`, `/pb-net-design` | `trellis_get_standard`, `trellis_skill_route` |
+| **Authorized Reverse Engineering (`Tier 3`)** | `/pb-re-authorize` -> `/pb-re-understand` -> `/pb-re-document` | `trellis_skill_route`, `trellis_scan`, `trellis_get_standard` |
+| **Write `[REQ-NNN-XX]` Tests, Docs, Commit & Review** | `/pb-test-writer`, `/pb-doc`, `/pb-git-convention`, `/pb-review`, `/pb-release-check`, `/pb-handoff` | `trellis_test`, `trellis_review`, `trellis_doctor`, `trellis_handoff` |
 
 ### 3.4 HTTP Security, Protocol, Discovery & Admin Dashboard (`[REQ-TRL-01..06]`, `[REQ-TRL-12]`, `[REQ-P3-02..07]`)
 - **Safe Loopback Binding & Origin Check:** `--serve-http` defaults to `127.0.0.1` (`--host 0.0.0.0` explicit for VMs). Disallowed `Origin` headers on `/mcp` or `/admin/*` return `403 Forbidden` (configurable via `--allowed-origin` / `TRELLIS_ALLOWED_ORIGINS`).
@@ -176,7 +196,10 @@ Every model configured in [`docs/standards/ai-bom.json`](./docs/standards/ai-bom
 
 ### Mode A: Local Device Global Install & IDE Configs
 ```bash
+# Default packs (core, data, security):
 python -m trellis_mcp --install-global
+# Or install all 5 packs (core, data, security, network, reverse):
+python -m trellis_mcp --install-global --packs all
 python -m trellis_mcp --sync-workspace
 python -m trellis_mcp --check
 python -m trellis_mcp --emit-config vscode --config-out .vscode/mcp.json
@@ -229,7 +252,7 @@ See the full [Deployment & Release Progress Guide (`docs/deployment-guide.md`)](
 
 ## 6. Verification & Automated Tests
 
-Run the full requirement-linked test suite (`62` tests covering `[REQ-MCP-01..10]`, `[REQ-P2-01..06]`, `[REQ-P3-01..07]`, `[REQ-TRL-01..30]`, `[REQ-DOC-01..06]`):
+Run the full requirement-linked test suite (`78` tests covering `[REQ-MCP-01..10]`, `[REQ-P2-01..06]`, `[REQ-P3-01..07]`, `[REQ-TRL-01..45]`, `[REQ-DOC-01..06]`):
 ```bash
 python -m unittest discover -s tests -v
 python -m trellis_mcp --sync-workspace
@@ -240,6 +263,6 @@ python -m trellis_mcp --check
 
 ## 7. Contribution Model
 
-- **Single Source of Truth:** Edit canonical policies in `docs/standards/` and canonical skills in `.agents/skills/` first (see [ADR 0001](./docs/decisions/0001-single-source-of-truth.md)), then run `python -m trellis_mcp --sync-workspace`.
+- **Single Source of Truth:** Edit canonical policies in `docs/standards/` and canonical skills in `skills/<pack>/` first (see [ADR 0001](./docs/decisions/0001-single-source-of-truth.md)), then run `python -m trellis_mcp --sync-workspace`.
 - **Conventional Commits & AI Disclosure:** Follow [`git-convention.md`](./docs/standards/git-convention.md) (`/git-convention`) and record rationale in `docs/decisions/` or `CHANGELOG.md`.
 - **"Review Comment -> Rule" Loop:** If the same code-review comment appears **more than twice**, promote it into a Trellis rule or skill ([docs/onboarding.md](./docs/onboarding.md)).
