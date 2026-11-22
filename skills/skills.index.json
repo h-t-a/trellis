@@ -236,6 +236,58 @@
         "max_files": 4,
         "max_tool_calls": 6
       }
+    },
+    {
+      "id": "pb-db-erd",
+      "pack": "data",
+      "triggers": ["erd", "er diagram", "entity relationship diagram", "mermaid erdiagram", "database diagram", "generate erd", "schema diagram", "visualize schema"],
+      "not_for": ["sql injection", "migration", "query optimization"],
+      "tier": 1,
+      "quota_class": "S",
+      "standards": ["database-standard", "documentation-standard"],
+      "budget": {
+        "max_files": 3,
+        "max_tool_calls": 4
+      }
+    },
+    {
+      "id": "pb-db-sqli-defense",
+      "pack": "data",
+      "triggers": ["sql injection", "sqli", "parameterize query", "parameterized statements", "sql injection sinks", "benign negative test", "sqli defense"],
+      "not_for": ["erd", "schema diagram", "migration plan"],
+      "tier": 2,
+      "quota_class": "M",
+      "standards": ["database-standard", "security-baseline", "testing-standard"],
+      "budget": {
+        "max_files": 4,
+        "max_tool_calls": 6
+      }
+    },
+    {
+      "id": "pb-db-review",
+      "pack": "data",
+      "triggers": ["explain analyze", "query plan", "execution plan", "composite index", "slow query", "n+1 query", "deadlock risk", "database execution plan"],
+      "not_for": ["erd", "schema design", "migration ddl"],
+      "tier": 2,
+      "quota_class": "M",
+      "standards": ["database-standard", "complexity-and-performance", "performance-sla"],
+      "budget": {
+        "max_files": 5,
+        "max_tool_calls": 8
+      }
+    },
+    {
+      "id": "pb-db-migration",
+      "pack": "data",
+      "triggers": ["database migration", "expand contract", "zero-downtime migration", "zero-downtime", "rollback ddl", "schema migration", "backfill script"],
+      "not_for": ["erd", "sql injection", "query tuning"],
+      "tier": 2,
+      "quota_class": "M",
+      "standards": ["database-standard", "definition-of-done", "ai-boundary"],
+      "budget": {
+        "max_files": 5,
+        "max_tool_calls": 8
+      }
     }
   ]
 }
