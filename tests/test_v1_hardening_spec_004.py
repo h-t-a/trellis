@@ -1104,17 +1104,25 @@ class TestSpec004V1Hardening(unittest.TestCase):
                     f"SHA-pinned action in {wf.name} should carry a trailing `# vX.Y.Z` version comment: {ref}",
                 )
 
-        # 2. Dependabot monitors github-actions weekly
+        # 2. Dependabot monitors github-actions weekly and groups github/codeql-action*
         dep_txt = dependabot_yml.read_text(encoding="utf-8")
         self.assertIn("github-actions", dep_txt)
         self.assertIn("weekly", dep_txt)
+        self.assertIn("groups:", dep_txt)
+        self.assertIn("github/codeql-action*", dep_txt)
 
-        # 3. CodeQL scans python with least-privilege permissions
+        # 3. CodeQL scans python with least-privilege permissions, identical init/analyze SHAs, and visibility-aware upload
         cq_txt = codeql_yml.read_text(encoding="utf-8")
         self.assertIn("security-events: write", cq_txt)
         self.assertIn("python", cq_txt)
         self.assertIn("github/codeql-action/init@", cq_txt)
         self.assertIn("github/codeql-action/analyze@", cq_txt)
+        init_shas = re.findall(r"github/codeql-action/init@([0-9a-f]{40})", cq_txt)
+        analyze_shas = re.findall(r"github/codeql-action/analyze@([0-9a-f]{40})", cq_txt)
+        self.assertEqual(len(init_shas), 1)
+        self.assertEqual(init_shas, analyze_shas, "CodeQL init and analyze actions must pin identical commit SHA")
+        self.assertIn("upload:", cq_txt)
+        self.assertIn("visibility == 'public'", cq_txt)
 
         # 4. pyproject.toml configures [tool.ruff] with E9, F, B, S and ci.yml runs ruff check without syntax-only narrow flag
         pyproj_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -1146,6 +1154,10 @@ class TestSpec004V1Hardening(unittest.TestCase):
 
         pyproj_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertNotIn("numpy>=", pyproj_txt)
+
+        # make_ollama_embedder must reject non-http(s) URL schemes (e.g. file:// SSRF defense, Ruff S310)
+        with self.assertRaises(ValueError):
+            km.make_ollama_embedder(base_url="file:///etc/passwd")(["probe"])
 
         # Honest engine labels across hybrid, tfidf, and bm25 modes
         for mode, expected_engine in (

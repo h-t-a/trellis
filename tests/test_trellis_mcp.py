@@ -25,7 +25,7 @@ from urllib.request import Request
 
 from trellis_mcp.editors import render_editor_config, write_editor_config
 from trellis_mcp.http_server import TrellisHTTPServer
-from trellis_mcp.installer import install_global, install_remote, sync_workspace
+from trellis_mcp.installer import install_global, install_remote
 from trellis_mcp.server import TrellisMCPServer
 from trellis_mcp.tools import (
     tool_trellis_analytics,

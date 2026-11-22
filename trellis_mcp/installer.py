@@ -517,7 +517,7 @@ def install_remote(
     if resolved_key:
         headers["Authorization"] = f"Bearer {resolved_key}"
 
-    req = Request(bundle_endpoint, headers=headers, method="GET")
+    req = Request(bundle_endpoint, headers=headers, method="GET")  # noqa: S310 - validated by _SAFE_BASE_URL_RE
     from trellis_mcp.http_server import open_url_resilient
 
     sig_mode = "unsigned"

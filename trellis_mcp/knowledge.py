@@ -50,16 +50,20 @@ def make_ollama_embedder(
     timeout_sec: float = 10.0,
 ) -> Callable[[list[str]], list[list[float]]]:
     """Return a pluggable local Ollama `/api/embed` callable for dense embeddings."""
+    clean_base = base_url.strip().rstrip("/")
+    if not clean_base.lower().startswith(("http://", "https://")):
+        raise ValueError(f"Ollama base_url must use http:// or https:// scheme, got: {base_url!r}")
+    endpoint = f"{clean_base}/api/embed"
 
     def _embed(texts: list[str]) -> list[list[float]]:
         payload = json.dumps({"model": model, "input": texts}).encode("utf-8")
-        req = Request(
-            f"{base_url.rstrip('/')}/api/embed",
+        req = Request(  # noqa: S310 - scheme strictly validated above to http/https
+            endpoint,
             data=payload,
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urlopen(req, timeout=timeout_sec) as resp:  # noqa: S310 - local/configured endpoint
+        with urlopen(req, timeout=timeout_sec) as resp:  # noqa: S310 - scheme strictly validated above
             data = json.loads(resp.read().decode("utf-8"))
         return [list(map(float, vec)) for vec in (data.get("embeddings") or [])]
 
