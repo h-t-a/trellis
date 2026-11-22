@@ -93,6 +93,13 @@
         "1.0": "docs/standards/threat-modeling.md"
       }
     },
+    "network-standard": {
+      "version": "1.0",
+      "path": "docs/standards/network-standard.md",
+      "versions": {
+        "1.0": "docs/standards/network-standard.md"
+      }
+    },
     "spec-template": {
       "version": "0.1",
       "path": "templates/spec-template.md",
