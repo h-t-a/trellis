@@ -236,16 +236,28 @@ def read_bundled_text(rel_path: str, workspace_root: Path | None = None) -> str 
     return None
 
 
-def list_bundled_skills(workspace_root: Path | None = None) -> dict[str, str]:
-    """Return a map of `{skill_name: skill_markdown}` from disk or from a standalone .pyz zip archive ([REQ-MCP-09])."""
+def list_bundled_skills(
+    workspace_root: Path | None = None,
+    packs: list[str] | None = None,
+) -> dict[str, str]:
+    """Return a map of `{skill_name: skill_markdown}` from disk or a standalone .pyz archive ([REQ-MCP-09, REQ-TRL-53])."""
+    selected_packs: set[str] | None = None
+    if packs is not None:
+        norm = {p.strip().lower() for p in packs if p and p.strip()}
+        if "all" not in norm:
+            selected_packs = norm
+
     skills: dict[str, str] = {}
     for base in (workspace_root, PACKAGE_ROOT):
         if base is not None and base.is_dir():
             canonical_dir = base / "skills"
             if canonical_dir.is_dir():
                 for skill_md in sorted(canonical_dir.glob("*/*/SKILL.md")):
+                    pack_name = skill_md.parent.parent.name.lower()
+                    if selected_packs is not None and pack_name not in selected_packs:
+                        continue
                     skills[skill_md.parent.name] = skill_md.read_text(encoding="utf-8")
-                if skills:
+                if skills or selected_packs is not None:
                     return skills
             skills_dir = base / ".agents" / "skills"
             if skills_dir.is_dir():
@@ -255,13 +267,22 @@ def list_bundled_skills(workspace_root: Path | None = None) -> dict[str, str]:
                     return skills
         if base is not None and base.is_file() and zipfile.is_zipfile(base):
             with zipfile.ZipFile(base, "r") as zf:
-                for entry_name in sorted(zf.namelist()):
+                names = sorted(zf.namelist())
+                has_canonical = any(
+                    len(n.split("/")) == 4 and n.startswith("skills/") and n.endswith("/SKILL.md")
+                    for n in names
+                )
+                for entry_name in names:
                     parts = entry_name.split("/")
-                    if len(parts) == 4 and parts[0] == "skills" and parts[3] == "SKILL.md":
-                        skills[parts[2]] = zf.read(entry_name).decode("utf-8")
+                    if has_canonical:
+                        if len(parts) == 4 and parts[0] == "skills" and parts[3] == "SKILL.md":
+                            pack_name = parts[1].lower()
+                            if selected_packs is not None and pack_name not in selected_packs:
+                                continue
+                            skills[parts[2]] = zf.read(entry_name).decode("utf-8")
                     elif len(parts) == 4 and parts[0] == ".agents" and parts[1] == "skills" and parts[3] == "SKILL.md":
                         skills[parts[2]] = zf.read(entry_name).decode("utf-8")
-            if skills:
+            if skills or (has_canonical and selected_packs is not None):
                 return skills
     return skills
 
@@ -2349,14 +2370,13 @@ def tool_trellis_skill_route(
         return _err("`task` argument is required for trellis_skill_route")
 
     root = _resolve_root(workspace_root)
-    index_path = root / "skills" / "skills.index.json"
     skills_catalog: list[dict[str, Any]] = []
-
-    if index_path.is_file():
+    raw_index = read_bundled_text("skills/skills.index.json", workspace_root=root)
+    if raw_index:
         try:
-            data = json.loads(index_path.read_text(encoding="utf-8"))
+            data = json.loads(raw_index)
             skills_catalog = data.get("skills", [])
-        except (OSError, json.JSONDecodeError):
+        except (ValueError, TypeError):
             skills_catalog = []
 
     if not skills_catalog:

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from trellis_mcp.tools import PACKAGE_ROOT, _err, _ok
+from trellis_mcp.tools import PACKAGE_ROOT, _err, _ok, read_bundled_text
 
 _TASK_PRIORITIES: dict[str, list[str]] = {
     "coding": [
@@ -54,27 +54,25 @@ _CATALOG_CACHE: dict[str, Any] = {}
 
 
 def load_aibom_catalog(workspace_root: Path | None = None) -> dict[str, Any]:
-    """Load model catalog dynamically from docs/standards/ai-bom.json ([REQ-TRL-28])."""
-    root = (workspace_root or Path.cwd()).resolve()
+    """Load model catalog dynamically from docs/standards/ai-bom.json on disk or inside a .pyz archive ([REQ-TRL-28, REQ-TRL-51])."""
+    root = (workspace_root or PACKAGE_ROOT).resolve()
     cache_key = str(root)
     if cache_key in _CATALOG_CACHE:
         return _CATALOG_CACHE[cache_key]
 
-    aibom_path: Path | None = None
-    candidates = [
-        root / "docs" / "standards" / "ai-bom.json",
-        PACKAGE_ROOT / "docs" / "standards" / "ai-bom.json",
-        PACKAGE_ROOT.parent / "docs" / "standards" / "ai-bom.json",
-    ]
-    for cand in candidates:
-        if cand.is_file():
-            aibom_path = cand
-            break
+    raw_text = read_bundled_text("docs/standards/ai-bom.json", workspace_root=workspace_root)
+    if raw_text is None:
+        fallback_path = PACKAGE_ROOT.parent / "docs" / "standards" / "ai-bom.json"
+        if fallback_path.is_file():
+            try:
+                raw_text = fallback_path.read_text(encoding="utf-8")
+            except OSError:
+                raw_text = None
 
     models: list[dict[str, Any]] = []
-    if aibom_path and aibom_path.is_file():
+    if raw_text:
         try:
-            raw = json.loads(aibom_path.read_text(encoding="utf-8"))
+            raw = json.loads(raw_text)
             models = raw.get("models", [])
         except Exception:
             models = []

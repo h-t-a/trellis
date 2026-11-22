@@ -44,15 +44,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import OpenerDirector, ProxyHandler, Request, build_opener
 
 from trellis_mcp import __version__
 from trellis_mcp.audit import TrellisAuditLogger, hash_payload_sha256
 from trellis_mcp.branding import FAVICON_ICO
-from trellis_mcp.installer import build_remote_bundle, render_remote_install_script
+from trellis_mcp.installer import (
+    DEFAULT_REMOTE_PACKS,
+    build_remote_bundle,
+    render_remote_install_script,
+)
 from trellis_mcp.pipeline import build_a2a_agent_card
 from trellis_mcp.server import SUPPORTED_PROTOCOL_VERSIONS, TrellisMCPServer
+from trellis_mcp.signing import (
+    DEFAULT_BUNDLE_NAMESPACE,
+    DEFAULT_DEPLOY_NAMESPACE,
+    sign_bytes_ed25519,
+    verify_bytes_ed25519,
+)
 from trellis_mcp.tools import PACKAGE_ROOT
 from trellis_mcp.ui import DASHBOARD_HTML
 
@@ -67,6 +77,7 @@ DEFAULT_SESSION_TTL_SEC = 900  # 15 minutes
 DEFAULT_MAX_TRACKED_IPS = 2048
 _SIGNATURE_HEADER = "x-trellis-signature"
 _BUNDLE_SIGNATURE_HEADER = "x-trellis-bundle-signature"
+_ED25519_SIGNATURE_HEADER = "x-trellis-ed25519-signature"
 _CSRF_HEADER = "x-trellis-csrf"
 _SESSION_VERSION = "v1"
 _SESSION_COOKIE_SECURE = "__Host-trellis_admin"
@@ -525,6 +536,8 @@ class TrellisHTTPServer:
         auth_lockout_sec: float = 60.0,
         enable_remote_deploy: bool = False,
         deploy_signing_key: str | None = None,
+        bundle_ed25519_key: Path | str | None = None,
+        deploy_allowed_signers: Path | str | None = None,
         insecure_http: bool = False,
         public_url: str | None = None,
         allowed_hosts: list[str] | tuple[str, ...] | None = None,
@@ -570,6 +583,20 @@ class TrellisHTTPServer:
             if deploy_signing_key is not None
             else os.environ.get("TRELLIS_DEPLOY_SIGNING_KEY", "")
         ).strip() or None
+        raw_ed_bundle = (
+            str(bundle_ed25519_key)
+            if bundle_ed25519_key is not None
+            else os.environ.get("TRELLIS_BUNDLE_ED25519_KEY", "")
+        ).strip()
+        self.bundle_ed25519_key: Path | None = Path(raw_ed_bundle).resolve() if raw_ed_bundle else None
+        raw_deploy_signers = (
+            str(deploy_allowed_signers)
+            if deploy_allowed_signers is not None
+            else os.environ.get("TRELLIS_DEPLOY_ALLOWED_SIGNERS", "")
+        ).strip()
+        self.deploy_allowed_signers: Path | None = (
+            Path(raw_deploy_signers).resolve() if raw_deploy_signers else None
+        )
         self.insecure_http = bool(insecure_http)
         raw_public_url = (
             public_url if public_url is not None else os.environ.get("TRELLIS_PUBLIC_URL", "")
@@ -1301,7 +1328,8 @@ class TrellisHTTPServer:
                     "version": __version__,
                     "uptime_sec": round(time.monotonic() - self._started_at, 3),
                     "tls": self.scheme == "https",
-                    "bundle_signing": bool(self.bundle_signing_key),
+                    "bundle_signing": bool(self.bundle_signing_key or self.bundle_ed25519_key),
+                    "bundle_ed25519_signing": bool(self.bundle_ed25519_key),
                     "active_keys": self.effective_active_keys(),
                     "bundle_sha256": self._bundle_digest_cached(),
                     "max_body_bytes": self.max_body_bytes,
@@ -1591,40 +1619,75 @@ class TrellisHTTPServer:
                 return _json_resp(405, {"error": f"Method not allowed on /admin/deploy: {method}"})
 
             candidate = extract_bearer_token(auth_hdr) or ""
-            if not self.deploy_signing_key:
+            provided_ed_sig = (norm_headers.get(_ED25519_SIGNATURE_HEADER) or "").strip()
+            provided_hmac_sig = (norm_headers.get(_SIGNATURE_HEADER) or "").strip().lower()
+            if not self.deploy_signing_key and not self.deploy_allowed_signers:
                 return _json_resp(
                     403,
                     {
                         "error": "Deploy signing key not configured",
-                        "message": "Configure a separate --deploy-signing-key / TRELLIS_DEPLOY_SIGNING_KEY ([REQ-TRL-20]).",
+                        "message": "Configure --deploy-allowed-signers (Ed25519) or a separate --deploy-signing-key (HMAC) ([REQ-TRL-20, REQ-TRL-53]).",
                     },
                 )
-            if candidate and hmac.compare_digest(
-                self.deploy_signing_key.encode("utf-8"), candidate.encode("utf-8")
-            ):
-                return _json_resp(
-                    403,
-                    {
-                        "error": "Deploy key separation violation",
-                        "message": "Deploy signing key must be distinct from the admin bearer token ([REQ-TRL-20]).",
-                    },
+            if provided_ed_sig and self.deploy_allowed_signers:
+                try:
+                    sig_text = base64.b64decode(provided_ed_sig.encode("ascii"), validate=True).decode("utf-8")
+                except (binascii.Error, UnicodeDecodeError, ValueError):
+                    return _json_resp(
+                        403,
+                        {
+                            "error": "Invalid deploy Ed25519 signature",
+                            "message": "X-Trellis-Ed25519-Signature must be a valid base64-encoded SSHSIG ([REQ-TRL-53]).",
+                        },
+                    )
+                ed_ok, ed_detail = verify_bytes_ed25519(
+                    body,
+                    sig_text,
+                    self.deploy_allowed_signers,
+                    namespace=DEFAULT_DEPLOY_NAMESPACE,
                 )
-            provided_sig = (norm_headers.get(_SIGNATURE_HEADER) or "").strip().lower()
-            if not provided_sig:
+                if not ed_ok:
+                    return _json_resp(
+                        403,
+                        {
+                            "error": "Invalid deploy Ed25519 signature",
+                            "message": f"Ed25519 deploy signature verification failed ({ed_detail}) ([REQ-TRL-53]).",
+                        },
+                    )
+            elif self.deploy_signing_key:
+                if candidate and hmac.compare_digest(
+                    self.deploy_signing_key.encode("utf-8"), candidate.encode("utf-8")
+                ):
+                    return _json_resp(
+                        403,
+                        {
+                            "error": "Deploy key separation violation",
+                            "message": "Deploy signing key must be distinct from the admin bearer token ([REQ-TRL-20]).",
+                        },
+                    )
+                if not provided_hmac_sig:
+                    return _json_resp(
+                        400,
+                        {
+                            "error": "Missing X-Trellis-Signature header",
+                            "message": "Sign the .pyz bytes with HMAC-SHA256 using the configured deploy signing key ([REQ-TRL-20]).",
+                        },
+                    )
+                expected_sig = compute_hmac_signature(body, self.deploy_signing_key)
+                if not hmac.compare_digest(expected_sig, provided_hmac_sig):
+                    return _json_resp(
+                        403,
+                        {
+                            "error": "Invalid deploy signature",
+                            "message": "X-Trellis-Signature must match HMAC-SHA256(payload, deploy_signing_key) ([REQ-TRL-20]).",
+                        },
+                    )
+            else:
                 return _json_resp(
                     400,
                     {
-                        "error": "Missing X-Trellis-Signature header",
-                        "message": "Sign the .pyz bytes with HMAC-SHA256 using the configured deploy signing key ([REQ-TRL-20]).",
-                    },
-                )
-            expected_sig = compute_hmac_signature(body, self.deploy_signing_key)
-            if not hmac.compare_digest(expected_sig, provided_sig):
-                return _json_resp(
-                    403,
-                    {
-                        "error": "Invalid deploy signature",
-                        "message": "X-Trellis-Signature must match HMAC-SHA256(payload, deploy_signing_key) ([REQ-TRL-20]).",
+                        "error": "Missing X-Trellis-Ed25519-Signature header",
+                        "message": "Sign the .pyz bytes with ssh-keygen -Y sign -n trellis-deploy and base64-encode into X-Trellis-Ed25519-Signature ([REQ-TRL-53]).",
                     },
                 )
             if not body or not zipfile.is_zipfile(io.BytesIO(body)):
@@ -1689,8 +1752,9 @@ class TrellisHTTPServer:
                     pass
                 raise
 
+            self.workspace_root = target_pyz.resolve()
             self.mcp_server = TrellisMCPServer(
-                workspace_root=target_pyz,
+                workspace_root=self.workspace_root,
                 audit_log=self.audit_logger.log_path,
             )
             with self._bundle_cache_lock:
@@ -1758,8 +1822,14 @@ class TrellisHTTPServer:
                     expires_days=int(expires_days) if expires_days is not None else None,
                     scopes=scopes,
                 )
+                sig_exports = ""
+                if self.bundle_ed25519_key:
+                    sig_exports += 'export TRELLIS_ALLOWED_SIGNERS="<path-to-allowed_signers>" && '
+                elif self.bundle_signing_key:
+                    sig_exports += 'export TRELLIS_BUNDLE_SIGNING_KEY="<bundle-signing-key>" && '
                 created["install_command"] = (
                     f'export TRELLIS_API_KEY="{created["api_key"]}" && '
+                    f"{sig_exports}"
                     f'curl -fsSL -H "Authorization: Bearer $TRELLIS_API_KEY" {public_base}/install.sh | sh'
                 )
                 created["mcp_endpoint"] = f"{public_base}/mcp"
@@ -1803,15 +1873,36 @@ class TrellisHTTPServer:
             return _json_resp(405, {"error": f"Method not allowed on {clean_path}: {method}"})
 
         def _bundle_signature_headers(raw: bytes) -> dict[str, str]:
-            if not self.bundle_signing_key:
-                return {}
-            return {
-                "X-Trellis-Bundle-Signature": compute_hmac_signature(raw, self.bundle_signing_key)
-            }
+            sig_hdrs: dict[str, str] = {}
+            if self.bundle_signing_key:
+                sig_hdrs["X-Trellis-Bundle-Signature"] = compute_hmac_signature(
+                    raw, self.bundle_signing_key
+                )
+            if self.bundle_ed25519_key:
+                ed_sig = sign_bytes_ed25519(
+                    raw, self.bundle_ed25519_key, namespace=DEFAULT_BUNDLE_NAMESPACE
+                )
+                sig_hdrs["X-Trellis-Ed25519-Signature"] = base64.b64encode(
+                    ed_sig.encode("utf-8")
+                ).decode("ascii")
+            return sig_hdrs
 
         if method == "GET":
             if clean_path == "/bundle.json":
-                raw = json.dumps(build_remote_bundle(self.workspace_root)).encode("utf-8")
+                query_params = parse_qs(urlparse(path).query)
+                raw_packs_list = query_params.get("packs")
+                if raw_packs_list:
+                    req_packs = [
+                        p.strip().lower()
+                        for entry in raw_packs_list
+                        for p in entry.split(",")
+                        if p.strip()
+                    ]
+                else:
+                    req_packs = list(DEFAULT_REMOTE_PACKS)
+                raw = json.dumps(
+                    build_remote_bundle(self.workspace_root, packs=req_packs)
+                ).encode("utf-8")
                 headers = {
                     "Content-Type": "application/json; charset=utf-8",
                     "Content-Length": str(len(raw)),

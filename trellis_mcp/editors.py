@@ -8,6 +8,8 @@ zero-dependency `python -m trellis_mcp` server ([REQ-P3-01]).
 from __future__ import annotations
 
 import json
+import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +80,7 @@ def write_editor_config(
     env_var: str = "TRELLIS_API_KEY",
     output_path: Path | None = None,
 ) -> Path:
-    """Write the generated config and return its path (never includes secrets)."""
+    """Safely merge the generated config into an existing or new editor MCP JSON file ([REQ-P3-01, REQ-TRL-53])."""
     config = render_editor_config(
         editor, remote_url=remote_url, env_var=env_var
     )
@@ -87,6 +89,32 @@ def write_editor_config(
         raise ValueError(
             f"Editor '{editor}' has no standard workspace file; pass an explicit --config-out path."
         )
+
+    section_key = "servers" if "servers" in config else "mcpServers"
+    data: dict[str, Any] = {section_key: {}}
+    if target.exists():
+        raw_existing = target.read_text(encoding="utf-8")
+        try:
+            loaded = json.loads(raw_existing)
+        except json.JSONDecodeError as exc:
+            backup = target.with_name(f"{target.name}.bak.{int(time.time())}")
+            shutil.copy2(target, backup)
+            raise ValueError(
+                f"Refusing to overwrite malformed editor MCP config `{target}` (backup saved to `{backup.name}`): {exc}"
+            ) from exc
+        if not isinstance(loaded, dict):
+            backup = target.with_name(f"{target.name}.bak.{int(time.time())}")
+            shutil.copy2(target, backup)
+            raise ValueError(
+                f"Refusing to overwrite non-object editor MCP config `{target}` (backup saved to `{backup.name}`)."
+            )
+        data = loaded
+
+    if section_key not in data or not isinstance(data[section_key], dict):
+        data[section_key] = {}
+    for srv_name, srv_cfg in config[section_key].items():
+        data[section_key][srv_name] = srv_cfg
+
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return target

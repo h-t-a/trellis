@@ -570,3 +570,412 @@ class TestSpec004V1Hardening(unittest.TestCase):
                 keys_file=Path(tmp) / ".trellis_keys.json",
             )
             srv.shutdown()
+
+    def test_req_trl_51_standalone_pyz_runs_route_model_skill_and_knowledge(self) -> None:
+        """[REQ-TRL-51] Standalone .pyz runs trellis_skill_route, trellis_route_model, and trellis_search_knowledge from an empty tempdir, and /admin/deploy updates workspace_root."""
+        import hashlib
+        import hmac
+        import io
+        import os
+        import sys
+        import zipfile
+
+        from trellis_mcp.http_server import TrellisHTTPServer
+        from trellis_mcp.installer import build_pyz_bundle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pyz_path = tmp_path / "trellis-mcp.pyz"
+            build_pyz_bundle(REPO_ROOT, pyz_path)
+            self.assertTrue(pyz_path.is_file())
+
+            # Run standalone .pyz from a completely empty working directory outside the repo
+            empty_cwd = tmp_path / "empty_cwd"
+            empty_cwd.mkdir()
+            clean_env = {k: v for k, v in os.environ.items() if k.upper() != "PYTHONPATH"}
+            requests_payload = "\n".join(
+                json.dumps(req)
+                for req in (
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "trellis_skill_route",
+                            "arguments": {"task": "generate mermaid erd for database schema"},
+                        },
+                    },
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "trellis_route_model",
+                            "arguments": {
+                                "task_type": "coding",
+                                "data_classification": "Internal",
+                                "tier": 2,
+                            },
+                        },
+                    },
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "trellis_search_knowledge",
+                            "arguments": {
+                                "query": "definition of done testing standard",
+                                "caller_clearance": "Public",
+                            },
+                        },
+                    },
+                )
+            ) + "\n"
+            proc = subprocess.run(
+                [sys.executable, str(pyz_path)],
+                cwd=str(empty_cwd),
+                input=requests_payload,
+                capture_output=True,
+                text=True,
+                env=clean_env,
+                timeout=20,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            responses = {
+                json.loads(line)["id"]: json.loads(line)
+                for line in proc.stdout.splitlines()
+                if line.strip()
+            }
+            self.assertEqual(set(responses.keys()), {1, 2, 3})
+
+            r1 = responses[1]["result"]
+            self.assertFalse(r1.get("isError", False), r1)
+            self.assertIn("pb-db-erd", r1["content"][0]["text"])
+
+            r2 = responses[2]["result"]
+            self.assertFalse(r2.get("isError", False), r2)
+            self.assertIn("anthropic/claude", r2["content"][0]["text"])
+
+            r3 = responses[3]["result"]
+            self.assertFalse(r3.get("isError", False), r3)
+            self.assertIn("Authorized Corpus Chunks:", r3["content"][0]["text"])
+            self.assertNotIn("No authorized chunks", r3["content"][0]["text"])
+
+            # Verify /admin/deploy updates self.workspace_root so /bundle.json & /readyz reload immediately
+            deploy_dir = tmp_path / "deploy_ws"
+            deploy_dir.mkdir()
+            (deploy_dir / ".agents" / "rules").mkdir(parents=True)
+            (deploy_dir / ".agents" / "rules" / "standards.md").write_text("# OLD_RULE_V0\n", encoding="utf-8")
+
+            # Build a patched v9.9.9 pyz with a unique rule marker
+            patched_buf = io.BytesIO()
+            with zipfile.ZipFile(pyz_path, "r") as zin, zipfile.ZipFile(patched_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+                for info in zin.infolist():
+                    data = zin.read(info.filename)
+                    if info.filename == "trellis_mcp/__init__.py":
+                        data = b'__version__ = "9.9.9"\n'
+                    elif info.filename == ".agents/rules/standards.md":
+                        data = b"# NEW_DEPLOYED_RULE_V999\n"
+                    zout.writestr(info, data)
+            new_pyz_bytes = patched_buf.getvalue()
+            deploy_key = "separate-deploy-secret-51"
+            sig = hmac.new(deploy_key.encode("utf-8"), new_pyz_bytes, hashlib.sha256).hexdigest()
+
+            with TrellisHTTPServer(
+                host="127.0.0.1",
+                port=0,
+                api_key="admin-deploy-51",
+                workspace_root=deploy_dir,
+                keys_file=tmp_path / ".trellis_keys.json",
+                enable_remote_deploy=True,
+                deploy_signing_key=deploy_key,
+            ) as srv:
+                st_b0, _, body_b0 = srv.dispatch_http(
+                    "GET",
+                    "/bundle.json",
+                    {"host": f"127.0.0.1:{srv.port}", "authorization": "Bearer admin-deploy-51"},
+                )
+                self.assertEqual(st_b0, 200)
+                self.assertIn("OLD_RULE_V0", json.loads(body_b0.decode("utf-8"))["rules_md"])
+
+                st_dep, _, body_dep = srv.dispatch_http(
+                    "POST",
+                    "/admin/deploy",
+                    {
+                        "host": f"127.0.0.1:{srv.port}",
+                        "authorization": "Bearer admin-deploy-51",
+                        "x-trellis-signature": sig,
+                    },
+                    new_pyz_bytes,
+                )
+                self.assertEqual(st_dep, 200, body_dep.decode("utf-8"))
+                self.assertEqual(srv.workspace_root, (deploy_dir / "trellis-mcp.pyz").resolve())
+
+                st_b1, _, body_b1 = srv.dispatch_http(
+                    "GET",
+                    "/bundle.json",
+                    {"host": f"127.0.0.1:{srv.port}", "authorization": "Bearer admin-deploy-51"},
+                )
+                self.assertEqual(st_b1, 200)
+                self.assertIn("NEW_DEPLOYED_RULE_V999", json.loads(body_b1.decode("utf-8"))["rules_md"])
+
+    def test_req_trl_52_vm_script_acl_and_install_command_hygiene(self) -> None:
+        """[REQ-TRL-52] setup-vm-once.ps1 grants LocalService ACLs, configures signing/allowed-host idempotently, checks system Python, and /admin/keys emits signing env in install_command."""
+        from trellis_mcp.http_server import TrellisHTTPServer
+
+        setup_ps1 = (REPO_ROOT / "scripts" / "setup-vm-once.ps1").read_text(encoding="utf-8")
+        for required_token in (
+            "icacls",
+            "BundleSigningKey",
+            "--bundle-signing-key",
+            "--allowed-host",
+            "Set-NetFirewallRule",
+            "--list-keys",
+            "USERPROFILE",
+            "$BindHost",
+        ):
+            self.assertIn(
+                required_token,
+                setup_ps1,
+                f"Expected hardened setup-vm-once.ps1 to contain '{required_token}'",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            priv_key, _ = _generate_ephemeral_ed25519(tmp_path, "bundle-signer@example.test")
+
+            # 1. HMAC bundle signing key configured -> install_command mentions TRELLIS_BUNDLE_SIGNING_KEY
+            with TrellisHTTPServer(
+                host="127.0.0.1",
+                port=0,
+                api_key="admin-key-52",
+                workspace_root=REPO_ROOT,
+                keys_file=tmp_path / "hmac_keys.json",
+                bundle_signing_key="hmac-server-secret-52",
+            ) as srv_hmac:
+                st, _, raw = srv_hmac.dispatch_http(
+                    "POST",
+                    "/admin/keys",
+                    {
+                        "host": f"127.0.0.1:{srv_hmac.port}",
+                        "authorization": "Bearer admin-key-52",
+                        "content-type": "application/json",
+                    },
+                    json.dumps({"label": "dev-hmac", "role": "member"}).encode("utf-8"),
+                )
+                self.assertEqual(st, 201)
+                issued = json.loads(raw.decode("utf-8"))
+                self.assertIn("TRELLIS_BUNDLE_SIGNING_KEY", issued["install_command"])
+                self.assertNotIn("hmac-server-secret-52", issued["install_command"])
+
+            # 2. Ed25519 bundle key configured -> install_command mentions TRELLIS_ALLOWED_SIGNERS
+            with TrellisHTTPServer(
+                host="127.0.0.1",
+                port=0,
+                api_key="admin-key-52-ed",
+                workspace_root=REPO_ROOT,
+                keys_file=tmp_path / "ed_keys.json",
+                bundle_ed25519_key=priv_key,
+            ) as srv_ed:
+                st2, _, raw2 = srv_ed.dispatch_http(
+                    "POST",
+                    "/admin/keys",
+                    {
+                        "host": f"127.0.0.1:{srv_ed.port}",
+                        "authorization": "Bearer admin-key-52-ed",
+                        "content-type": "application/json",
+                    },
+                    json.dumps({"label": "dev-ed", "role": "member"}).encode("utf-8"),
+                )
+                self.assertEqual(st2, 201)
+                issued2 = json.loads(raw2.decode("utf-8"))
+                self.assertIn("TRELLIS_ALLOWED_SIGNERS", issued2["install_command"])
+
+    def test_req_trl_53_ed25519_bundle_client_pin_diff_remote_packs_and_prune(self) -> None:
+        """[REQ-TRL-53] Ed25519 bundle/deploy verify, pinned SHA-256 manifest, pre-write diff confirmation, remote --packs, global pack pruning, safe editors.py merge, and portable /install.sh."""
+        import base64
+        import hashlib
+        import io
+        import zipfile
+
+        from trellis_mcp.editors import write_editor_config
+        from trellis_mcp.http_server import TrellisHTTPServer
+        from trellis_mcp.installer import (
+            build_pyz_bundle,
+            install_global,
+            install_remote,
+            render_remote_install_script,
+        )
+        from trellis_mcp.signing import DEFAULT_DEPLOY_NAMESPACE, sign_bytes_ed25519
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            key_dir = tmp_path / "ed_keys"
+            key_dir.mkdir()
+            priv_key, allowed_signers = _generate_ephemeral_ed25519(key_dir, "release@example.test")
+            other_dir = tmp_path / "other_keys"
+            other_dir.mkdir()
+            _, wrong_signers = _generate_ephemeral_ed25519(other_dir, "wrong@example.test")
+
+            with TrellisHTTPServer(
+                host="127.0.0.1",
+                port=0,
+                api_key="admin-key-53",
+                workspace_root=REPO_ROOT,
+                keys_file=tmp_path / ".trellis_keys.json",
+                bundle_ed25519_key=priv_key,
+                enable_remote_deploy=True,
+                deploy_allowed_signers=allowed_signers,
+            ) as srv:
+                # 1. Ed25519 remote install succeeds with default packs (core,data,security -> excludes reverse)
+                home_ok = tmp_path / "home_ok"
+                summary = install_remote(
+                    srv.base_url,
+                    api_key="admin-key-53",
+                    home_dir=home_ok,
+                    allowed_signers=allowed_signers,
+                )
+                self.assertIn("Ed25519", summary)
+                self.assertTrue((home_ok / ".claude" / "skills" / "pb-plan" / "SKILL.md").is_file())
+                self.assertTrue((home_ok / ".claude" / "skills" / "pb-db-erd" / "SKILL.md").is_file())
+                self.assertTrue((home_ok / ".claude" / "skills" / "pb-sec-review" / "SKILL.md").is_file())
+                self.assertFalse((home_ok / ".claude" / "skills" / "pb-re-understand" / "SKILL.md").exists())
+
+                # 2. Wrong allowed_signers MUST reject install
+                home_wrong = tmp_path / "home_wrong"
+                with self.assertRaises(ValueError):
+                    install_remote(
+                        srv.base_url,
+                        api_key="admin-key-53",
+                        home_dir=home_wrong,
+                        allowed_signers=wrong_signers,
+                    )
+                self.assertFalse((home_wrong / ".claude" / "skills").exists())
+
+                # 3. Client-side pinned SHA-256 manifest: valid passes, mismatch aborts before write
+                testing_sha = hashlib.sha256(
+                    (REPO_ROOT / "docs" / "standards" / "testing-standard.md")
+                    .read_text(encoding="utf-8")
+                    .encode("utf-8")
+                ).hexdigest()
+                good_pin = tmp_path / "good_pins.json"
+                good_pin.write_text(json.dumps({"testing-standard": testing_sha}), encoding="utf-8")
+                bad_pin = tmp_path / "bad_pins.json"
+                bad_pin.write_text(json.dumps({"testing-standard": "0" * 64}), encoding="utf-8")
+
+                home_pin_bad = tmp_path / "home_pin_bad"
+                with self.assertRaises(ValueError):
+                    install_remote(
+                        srv.base_url,
+                        api_key="admin-key-53",
+                        home_dir=home_pin_bad,
+                        allowed_signers=allowed_signers,
+                        pin_manifest=bad_pin,
+                    )
+                self.assertFalse((home_pin_bad / ".claude" / "skills").exists())
+
+                home_pin_ok = tmp_path / "home_pin_ok"
+                install_remote(
+                    srv.base_url,
+                    api_key="admin-key-53",
+                    home_dir=home_pin_ok,
+                    allowed_signers=allowed_signers,
+                    pin_manifest=good_pin,
+                )
+                self.assertTrue((home_pin_ok / ".claude" / "skills" / "pb-plan" / "SKILL.md").is_file())
+
+                # 4. Pre-write unified diff confirmation: declining aborts with zero writes
+                captured_diffs: list[str] = []
+                home_abort = tmp_path / "home_abort"
+                with self.assertRaises(ValueError):
+                    install_remote(
+                        srv.base_url,
+                        api_key="admin-key-53",
+                        home_dir=home_abort,
+                        allowed_signers=allowed_signers,
+                        yes=False,
+                        confirm_fn=lambda d: (captured_diffs.append(d), False)[1],
+                    )
+                self.assertTrue(captured_diffs and "+++" in captured_diffs[0])
+                self.assertFalse((home_abort / ".claude" / "skills").exists())
+
+                # 5. Asymmetric Ed25519 /admin/deploy verification (server holds only allowed_signers)
+                pyz_base = tmp_path / "base.pyz"
+                build_pyz_bundle(REPO_ROOT, pyz_base)
+                buf = io.BytesIO()
+                with zipfile.ZipFile(pyz_base, "r") as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+                    for info in zin.infolist():
+                        data = zin.read(info.filename)
+                        if info.filename == "trellis_mcp/__init__.py":
+                            data = b'__version__ = "9.9.9"\n'
+                        zout.writestr(info, data)
+                deploy_bytes = buf.getvalue()
+                ed_sig = sign_bytes_ed25519(deploy_bytes, priv_key, namespace=DEFAULT_DEPLOY_NAMESPACE)
+                ed_sig_b64 = base64.b64encode(ed_sig.encode("utf-8")).decode("ascii")
+
+                # Deploy to an isolated directory workspace so we never touch REPO_ROOT
+                srv.workspace_root = tmp_path / "ed_deploy_ws"
+                srv.workspace_root.mkdir()
+                st_ed_bad, _, _ = srv.dispatch_http(
+                    "POST",
+                    "/admin/deploy",
+                    {
+                        "host": f"127.0.0.1:{srv.port}",
+                        "authorization": "Bearer admin-key-53",
+                        "x-trellis-ed25519-signature": base64.b64encode(b"invalid-sig").decode("ascii"),
+                    },
+                    deploy_bytes,
+                )
+                self.assertEqual(st_ed_bad, 403)
+
+                st_ed_ok, _, body_ed_ok = srv.dispatch_http(
+                    "POST",
+                    "/admin/deploy",
+                    {
+                        "host": f"127.0.0.1:{srv.port}",
+                        "authorization": "Bearer admin-key-53",
+                        "x-trellis-ed25519-signature": ed_sig_b64,
+                    },
+                    deploy_bytes,
+                )
+                self.assertEqual(st_ed_ok, 200, body_ed_ok.decode("utf-8"))
+
+            # 6. Global install prunes removed Trellis packs while preserving user custom skills
+            prune_home = tmp_path / "prune_home"
+            install_global(REPO_ROOT, home_dir=prune_home, packs=["all"])
+            self.assertTrue((prune_home / ".claude" / "skills" / "pb-re-understand" / "SKILL.md").is_file())
+            custom_dir = prune_home / ".claude" / "skills" / "my-custom-skill"
+            custom_dir.mkdir(parents=True)
+            (custom_dir / "SKILL.md").write_text("# Custom\n", encoding="utf-8")
+
+            install_global(REPO_ROOT, home_dir=prune_home, packs=["core"])
+            self.assertTrue((prune_home / ".claude" / "skills" / "pb-plan" / "SKILL.md").is_file())
+            self.assertFalse((prune_home / ".claude" / "skills" / "pb-re-understand").exists())
+            self.assertFalse((prune_home / ".claude" / "skills" / "pb-net-diagnose").exists())
+            self.assertTrue((custom_dir / "SKILL.md").is_file())
+
+            # 7. editors.py safely merges existing servers and backs up malformed JSON
+            ed_ws = tmp_path / "ed_ws"
+            (ed_ws / ".vscode").mkdir(parents=True)
+            (ed_ws / ".vscode" / "mcp.json").write_text(
+                json.dumps({"servers": {"existing-srv": {"command": "node", "args": ["srv.js"]}}}),
+                encoding="utf-8",
+            )
+            out_vscode = write_editor_config("vscode", ed_ws)
+            merged = json.loads(out_vscode.read_text(encoding="utf-8"))
+            self.assertIn("existing-srv", merged["servers"])
+            self.assertIn("trellis-mcp", merged["servers"])
+
+            (ed_ws / ".cursor").mkdir(parents=True)
+            (ed_ws / ".cursor" / "mcp.json").write_text("{broken json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                write_editor_config("cursor", ed_ws)
+            backups = list((ed_ws / ".cursor").glob("mcp.json.bak.*"))
+            self.assertEqual(len(backups), 1)
+
+            # 8. /install.sh uses portable python3/python detection
+            script = render_remote_install_script("https://trellis.example.com")
+            self.assertIn("command -v python3", script)
+            self.assertIn("command -v python", script)

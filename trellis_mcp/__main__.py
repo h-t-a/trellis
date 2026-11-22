@@ -252,6 +252,36 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional HMAC key used to sign /bundle.json and /install.sh responses (or TRELLIS_BUNDLE_SIGNING_KEY).",
     )
     parser.add_argument(
+        "--bundle-ed25519-key",
+        type=Path,
+        default=None,
+        help="Optional Ed25519 private key file used to sign /bundle.json and /install.sh via ssh-keygen -Y (or TRELLIS_BUNDLE_ED25519_KEY) ([REQ-TRL-53]).",
+    )
+    parser.add_argument(
+        "--deploy-allowed-signers",
+        type=Path,
+        default=None,
+        help="Optional OpenSSH allowed_signers public key file for Ed25519 verification on POST /admin/deploy (or TRELLIS_DEPLOY_ALLOWED_SIGNERS) ([REQ-TRL-53]).",
+    )
+    parser.add_argument(
+        "--allowed-signers",
+        type=Path,
+        default=None,
+        help="OpenSSH allowed_signers public key file for Ed25519 verification during --install-remote (or TRELLIS_ALLOWED_SIGNERS) ([REQ-TRL-53]).",
+    )
+    parser.add_argument(
+        "--pin-manifest",
+        type=Path,
+        default=None,
+        help="JSON file pinning expected per-standard SHA-256 digests verified during --install-remote ([REQ-TRL-53]).",
+    )
+    parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Skip interactive pre-write diff confirmation during --install-remote ([REQ-TRL-53]).",
+    )
+    parser.add_argument(
         "--max-body-bytes",
         type=int,
         default=DEFAULT_MAX_BODY_BYTES,
@@ -515,12 +545,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.install_remote:
+        selected_packs = [p.strip() for p in (args.packs or "").split(",") if p.strip()]
         print(
             install_remote(
                 server_url=args.install_remote,
                 api_key=args.api_key,
                 signing_key=args.bundle_signing_key,
+                allowed_signers=args.allowed_signers,
+                pin_manifest=args.pin_manifest,
+                packs=selected_packs or None,
                 allow_unsigned=args.allow_unsigned,
+                yes=args.yes,
             )
         )
         return 0
@@ -537,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
                 tls_cert=args.tls_cert,
                 tls_key=args.tls_key,
                 bundle_signing_key=args.bundle_signing_key,
+                bundle_ed25519_key=args.bundle_ed25519_key,
+                deploy_allowed_signers=args.deploy_allowed_signers,
                 max_body_bytes=args.max_body_bytes,
                 rate_limit=args.rate_limit,
                 rate_window_sec=args.rate_window_sec,

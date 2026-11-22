@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    Hardened one-time Windows host setup for Trellis MCP (trellis-mcp) ([REQ-TRL-24]).
+    Hardened one-time Windows host setup for Trellis MCP (trellis-mcp) ([REQ-TRL-24, REQ-TRL-52]).
 
 .DESCRIPTION
     1. Copies trellis-mcp.pyz into $InstallDir (explicit -PyzSourcePath or local .\dist\trellis-mcp.pyz).
-    2. Checks whether TCP $Port is free; exits cleanly on conflict without terminating any running service.
-    3. Opens a scoped Windows Firewall inbound rule restricted to -AllowedRemoteAddress (defaults to loopback).
-    4. Initializes hashed API keys (admin + optional read-only member key for team-alpha).
-    5. Registers a least-privilege Windows Scheduled Task (never SYSTEM / Highest) serving loopback or TLS HTTPS.
+    2. Verifies system-wide Python (accessible to $ServiceAccount) and confirms TCP $Port is free.
+    3. Configures an idempotent, scoped Windows Firewall inbound rule restricted to -AllowedRemoteAddress.
+    4. Idempotently initializes hashed API keys and grants least-privilege NTFS ACLs to $ServiceAccount.
+    5. Registers a least-privilege Windows Scheduled Task with --bundle-signing-key and --allowed-host, then probes /healthz.
 #>
 [CmdletBinding()]
 param(
@@ -31,6 +31,12 @@ param(
 
     [Parameter(Mandatory = $false)]
     [string]$PublicUrl = "",
+
+    [Parameter(Mandatory = $false)]
+    [string]$BundleSigningKey = "",
+
+    [Parameter(Mandatory = $false)]
+    [string[]]$AllowedHost = @(),
 
     [Parameter(Mandatory = $false)]
     [string]$AllowedRemoteAddress = "127.0.0.1",
@@ -62,6 +68,12 @@ if (-not $IsLoopback -and ([string]::IsNullOrWhiteSpace($TlsCert) -or [string]::
     throw "Non-loopback bind ($BindHost) requires -TlsCert and -TlsKey (or keep -BindHost 127.0.0.1 behind a TLS reverse proxy)."
 }
 
+# Verify system-wide Python installation accessible by $ServiceAccount ([REQ-TRL-52])
+$PythonExe = (Get-Command python -ErrorAction Stop).Source
+if (($PythonExe -like "$env:USERPROFILE*") -or ($PythonExe -match "\\Users\\[^\\]+\\AppData\\")) {
+    throw "Detected per-user Python at '$PythonExe'. '$ServiceAccount' cannot execute per-user binaries under $env:USERPROFILE; install Python system-wide (e.g. C:\Program Files\Python313\python.exe)."
+}
+
 Write-Host "==> [1/5] Preparing $InstallDir..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $TargetPyz = Join-Path $InstallDir "trellis-mcp.pyz"
@@ -84,19 +96,76 @@ if ($null -ne $ExistingConn) {
     throw "Port $Port is already in use by $ProcDesc. Choose another -Port or stop that service manually before retrying."
 }
 
-Write-Host "==> [2/5] Configuring Scoped Firewall Rule (TCP $Port, RemoteAddress=$AllowedRemoteAddress)..." -ForegroundColor Cyan
+Write-Host "==> [2/5] Configuring Idempotent Scoped Firewall Rule (TCP $Port, RemoteAddress=$AllowedRemoteAddress)..." -ForegroundColor Cyan
 $RuleName = "Trellis MCP Server (TCP $Port)"
-if (-not (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue)) {
+if (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue) {
+    Set-NetFirewallRule -DisplayName $RuleName -Direction Inbound -Protocol TCP -LocalPort $Port -RemoteAddress $AllowedRemoteAddress -Action Allow | Out-Null
+} else {
     New-NetFirewallRule -DisplayName $RuleName -Direction Inbound -LocalPort $Port -Protocol TCP -RemoteAddress $AllowedRemoteAddress -Action Allow | Out-Null
 }
 
-Write-Host "==> [3/5] Initializing Hashed Key Store & Generating Admin + Member Keys..." -ForegroundColor Cyan
-$PythonExe = (Get-Command python -ErrorAction Stop).Source
-$AdminKeyJson = & $PythonExe $TargetPyz --generate-key admin --role admin --keys-file $KeysFile | Out-String
-$TeamKeyJson  = & $PythonExe $TargetPyz --generate-key $InitialTeamLabel --role member --keys-file $KeysFile | Out-String
+Write-Host "==> [3/5] Idempotently Initializing Hashed Key Store & Service Account NTFS ACLs..." -ForegroundColor Cyan
+$ExistingKeys = @()
+if (Test-Path $KeysFile) {
+    $KeysListObj = (& $PythonExe $TargetPyz --list-keys --keys-file $KeysFile | Out-String) | ConvertFrom-Json
+    if ($null -ne $KeysListObj -and $null -ne $KeysListObj.keys) {
+        $ExistingKeys = @($KeysListObj.keys | Where-Object { -not $_.revoked })
+    }
+}
+
+$HasAdmin = ($ExistingKeys | Where-Object { $_.role -eq "admin" }).Count -gt 0
+$HasTeam  = ($ExistingKeys | Where-Object { $_.label -eq $InitialTeamLabel }).Count -gt 0
+$AdminKeyJson = "(existing active admin key retained in $KeysFile)"
+$TeamKeyJson  = "(existing active member key '$InitialTeamLabel' retained in $KeysFile)"
+if (-not $HasAdmin) {
+    $AdminKeyJson = & $PythonExe $TargetPyz --generate-key admin --role admin --keys-file $KeysFile | Out-String
+}
+if (-not $HasTeam) {
+    $TeamKeyJson  = & $PythonExe $TargetPyz --generate-key $InitialTeamLabel --role member --keys-file $KeysFile | Out-String
+}
+
+if ([string]::IsNullOrWhiteSpace($BundleSigningKey)) {
+    $RandBytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($RandBytes)
+    $BundleSigningKey = [System.BitConverter]::ToString($RandBytes).Replace("-", "").ToLowerInvariant()
+}
+
+# Grant $ServiceAccount explicit NTFS permissions so LocalService can read/write .trellis_keys.json & audit log ([REQ-TRL-52])
+& icacls $InstallDir /grant "${ServiceAccount}:(OI)(CI)M" /Q | Out-Null
+if (Test-Path $KeysFile) {
+    & icacls $KeysFile /inheritance:r /grant:r "BUILTIN\Administrators:(F)" "${ServiceAccount}:(R,W)" /Q | Out-Null
+}
+if (-not [string]::IsNullOrWhiteSpace($TlsCert) -and (Test-Path $TlsCert)) {
+    & icacls $TlsCert /grant "${ServiceAccount}:(R)" /Q | Out-Null
+}
+if (-not [string]::IsNullOrWhiteSpace($TlsKey) -and (Test-Path $TlsKey)) {
+    & icacls $TlsKey /grant "${ServiceAccount}:(R)" /Q | Out-Null
+}
+
+# Assemble Host allowlist (stops DNS rebinding on non-loopback or 0.0.0.0 binds)
+$ResolvedAllowedHosts = New-Object System.Collections.Generic.List[string]
+foreach ($h in $AllowedHost) {
+    if (-not [string]::IsNullOrWhiteSpace($h) -and -not $ResolvedAllowedHosts.Contains($h)) {
+        $ResolvedAllowedHosts.Add($h.Trim())
+    }
+}
+if (($BindHost -notin @("0.0.0.0", "::")) -and -not $ResolvedAllowedHosts.Contains($BindHost)) {
+    $ResolvedAllowedHosts.Add($BindHost)
+}
+if (-not [string]::IsNullOrWhiteSpace($PublicUrl)) {
+    try {
+        $PubHost = ([System.Uri]$PublicUrl).Host
+        if (-not [string]::IsNullOrWhiteSpace($PubHost) -and -not $ResolvedAllowedHosts.Contains($PubHost)) {
+            $ResolvedAllowedHosts.Add($PubHost)
+        }
+    } catch { }
+}
 
 Write-Host "==> [4/5] Registering Least-Privilege Scheduled Task (Account: $ServiceAccount)..." -ForegroundColor Cyan
-$ServerArgs = "`"$TargetPyz`" --serve-http --host $BindHost --port $Port --keys-file `"$KeysFile`" --audit-log `"$AuditLog`""
+$ServerArgs = "`"$TargetPyz`" --serve-http --host $BindHost --port $Port --keys-file `"$KeysFile`" --audit-log `"$AuditLog`" --bundle-signing-key `"$BundleSigningKey`""
+foreach ($ah in $ResolvedAllowedHosts) {
+    $ServerArgs += " --allowed-host `"$ah`""
+}
 if (-not [string]::IsNullOrWhiteSpace($TlsCert) -and -not [string]::IsNullOrWhiteSpace($TlsKey)) {
     $ServerArgs += " --tls-cert `"$TlsCert`" --tls-key `"$TlsKey`""
 }
@@ -116,9 +185,14 @@ Start-ScheduledTask -TaskName "TrellisMCP"
 
 Start-Sleep -Seconds 2
 $Scheme = if (-not [string]::IsNullOrWhiteSpace($TlsCert)) { "https" } else { "http" }
-$HealthUrl = "${Scheme}://127.0.0.1:${Port}/healthz"
-Write-Host "==> [5/5] Verifying Local Health Probe ($HealthUrl)..." -ForegroundColor Cyan
-$Health = Invoke-RestMethod -Uri $HealthUrl -TimeoutSec 10
+$ProbeHost = if ($BindHost -in @("0.0.0.0", "::")) { "127.0.0.1" } else { $BindHost }
+$HealthUrl = "${Scheme}://${ProbeHost}:${Port}/healthz"
+Write-Host "==> [5/5] Verifying Health Probe ($HealthUrl)..." -ForegroundColor Cyan
+$HealthParams = @{ Uri = $HealthUrl; TimeoutSec = 10 }
+if ($Scheme -eq "https" -and $PSVersionTable.PSVersion.Major -ge 7) {
+    $HealthParams["SkipCertificateCheck"] = $true
+}
+$Health = Invoke-RestMethod @HealthParams
 Write-Host "    Health Status: $($Health | ConvertTo-Json -Compress)" -ForegroundColor Green
 
 Write-Host "`n==================================================================" -ForegroundColor Green
@@ -128,3 +202,5 @@ Write-Host "1. Administrator Key (Store securely in a secret manager):" -Foregro
 Write-Host $AdminKeyJson
 Write-Host "2. Initial Read-Only Member Key ($InitialTeamLabel):" -ForegroundColor Yellow
 Write-Host $TeamKeyJson
+Write-Host "3. Bundle Signing Key (Export as TRELLIS_BUNDLE_SIGNING_KEY on clients):" -ForegroundColor Yellow
+Write-Host "   TRELLIS_BUNDLE_SIGNING_KEY=$BundleSigningKey"

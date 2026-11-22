@@ -12,6 +12,9 @@ Supports:
 
 from __future__ import annotations
 
+import base64
+import binascii
+import difflib
 import hashlib
 import hmac
 import io
@@ -23,14 +26,17 @@ import sys
 import time
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+from urllib.parse import urlencode
 from urllib.request import Request
 
 from trellis_mcp import __version__
+from trellis_mcp.signing import DEFAULT_BUNDLE_NAMESPACE, verify_bytes_ed25519
 from trellis_mcp.tools import STANDARD_FILE_MAP, list_bundled_skills, read_bundled_text
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _SAFE_BASE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._:\-\[\]]+(?:/[A-Za-z0-9._/\-]*)?$")
+DEFAULT_REMOTE_PACKS: tuple[str, ...] = ("core", "data", "security")
 
 
 def validate_skill_name(name: str) -> bool:
@@ -244,11 +250,14 @@ def install_global(
     claude_global_skills.mkdir(parents=True, exist_ok=True)
 
     installed_skills: list[str] = []
+    known_trellis_skills: set[str] = set()
     canonical_skills = root / "skills"
     if canonical_skills.is_dir():
         for pack_dir in sorted(canonical_skills.iterdir()):
             if not pack_dir.is_dir() or pack_dir.name.startswith("."):
                 continue
+            for skill_md in sorted(pack_dir.glob("*/SKILL.md")):
+                known_trellis_skills.add(skill_md.parent.name)
             if "all" not in selected_packs and pack_dir.name.lower() not in selected_packs:
                 continue
             for skill_md in sorted(pack_dir.glob("*/SKILL.md")):
@@ -260,13 +269,29 @@ def install_global(
                     (dest / "SKILL.md").write_text(skill_text, encoding="utf-8")
                 installed_skills.append(skill_name)
     else:
-        bundled_skills = list_bundled_skills(workspace_root=root)
+        all_bundled = list_bundled_skills(workspace_root=root)
+        known_trellis_skills.update(all_bundled.keys())
+        bundled_skills = list_bundled_skills(workspace_root=root, packs=selected_packs)
         for skill_name, skill_text in sorted(bundled_skills.items()):
             for target_base in (plugin_skills_dir, claude_global_skills):
                 dest = target_base / skill_name
                 dest.mkdir(parents=True, exist_ok=True)
                 (dest / "SKILL.md").write_text(skill_text, encoding="utf-8")
             installed_skills.append(skill_name)
+
+    # Prune previously installed Trellis-managed skills from packs no longer selected ([REQ-TRL-53]);
+    # never delete non-Trellis custom user skills.
+    installed_set = set(installed_skills)
+    pruned_skills: list[str] = []
+    for stale_name in sorted(known_trellis_skills - installed_set):
+        removed_any = False
+        for target_base in (plugin_skills_dir, claude_global_skills):
+            stale_dir = target_base / stale_name
+            if stale_dir.is_dir():
+                shutil.rmtree(stale_dir, ignore_errors=True)
+                removed_any = True
+        if removed_any:
+            pruned_skills.append(stale_name)
 
     # 4. Write global MCP server entry with portable PYTHONPATH pointing to repo_root
     py_cmd = "python" if sys.platform == "win32" else "python3"
@@ -291,10 +316,10 @@ def _standard_provenance(repo_root: Path) -> dict[str, dict[str, Any]]:
     root = repo_root.resolve()
     entries: dict[str, dict[str, Any]] = {}
     versions: dict[str, str] = {}
-    manifest_path = root / "docs" / "standards" / "standards.json"
-    if manifest_path.is_file():
+    raw_manifest = read_bundled_text("docs/standards/standards.json", workspace_root=root)
+    if raw_manifest:
         try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            data = json.loads(raw_manifest)
             for name, entry in (data.get("standards") or {}).items():
                 if isinstance(entry, dict) and entry.get("version"):
                     versions[str(name)] = str(entry["version"])
@@ -322,10 +347,13 @@ def _standard_provenance(repo_root: Path) -> dict[str, dict[str, Any]]:
     return entries
 
 
-def build_remote_bundle(repo_root: Path) -> dict[str, Any]:
-    """Build a JSON-serializable bundle of rules and skills for zero-clone remote clients ([REQ-MCP-07, REQ-MCP-09])."""
+def build_remote_bundle(
+    repo_root: Path,
+    packs: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build a JSON-serializable bundle of rules and skills for zero-clone remote clients ([REQ-MCP-07, REQ-MCP-09, REQ-TRL-53])."""
     root = repo_root.resolve()
-    skills = list_bundled_skills(workspace_root=root)
+    skills = list_bundled_skills(workspace_root=root, packs=packs)
 
     rules_md = read_bundled_text(".agents/rules/standards.md", workspace_root=root) or (
         "---\ntrigger: always_on\ndescription: Trellis AI Engineering Playbook global rules\n---\n\n"
@@ -334,6 +362,7 @@ def build_remote_bundle(repo_root: Path) -> dict[str, Any]:
 
     return {
         "version": __version__,
+        "packs": list(packs) if packs is not None else ["all"],
         "rules_md": rules_md,
         "skills": skills,
         "standards": _standard_provenance(root),
@@ -386,16 +415,68 @@ def build_pyz_bundle(repo_root: Path, output_path: Path) -> str:
     return f"Built standalone single-file bundle: {out} ({included_count} files, {size_kb:.1f} KB)"
 
 
+def _verify_pinned_standards(
+    bundle: dict[str, Any], pin_manifest_path: Path
+) -> None:
+    """Verify every standard in a client-side pinned SHA-256 manifest matches the bundle ([REQ-TRL-53])."""
+    if not pin_manifest_path.is_file():
+        raise ValueError(f"Pinned standards manifest does not exist: {pin_manifest_path}")
+    try:
+        raw_pins = json.loads(pin_manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid pinned standards manifest JSON: {exc}") from exc
+    if not isinstance(raw_pins, dict):
+        raise ValueError("Pinned standards manifest must be a JSON object.")
+
+    pin_map_raw = raw_pins.get("standards") if isinstance(raw_pins.get("standards"), dict) else raw_pins
+    bundle_standards = bundle.get("standards") or {}
+    for std_name, expected_val in pin_map_raw.items():
+        if isinstance(expected_val, dict):
+            expected_sha = str(expected_val.get("sha256", "")).strip().lower()
+        else:
+            expected_sha = str(expected_val or "").strip().lower()
+        if not expected_sha:
+            continue
+        actual_entry = bundle_standards.get(std_name)
+        if not isinstance(actual_entry, dict) or not actual_entry.get("sha256"):
+            raise ValueError(
+                f"Pinned standard `{std_name}` is missing from remote bundle provenance ([REQ-TRL-53])."
+            )
+        actual_sha = str(actual_entry["sha256"]).strip().lower()
+        if not hmac.compare_digest(actual_sha, expected_sha):
+            raise ValueError(
+                f"Pinned standard SHA-256 mismatch for `{std_name}` "
+                f"(expected `{expected_sha[:12]}...`, got `{actual_sha[:12]}...`) ([REQ-TRL-53])."
+            )
+
+
+def _header_ci(headers: Any, target_name: str) -> str | None:
+    val = headers.get(target_name)
+    if val is not None:
+        return str(val)
+    if isinstance(headers, dict):
+        low = target_name.lower()
+        for hk, hv in headers.items():
+            if str(hk).lower() == low:
+                return str(hv)
+    return None
+
+
 def install_remote(
     server_url: str,
     api_key: str | None = None,
     home_dir: Path | None = None,
     signing_key: str | None = None,
     *,
+    allowed_signers: Path | str | None = None,
+    pin_manifest: Path | str | None = None,
+    packs: list[str] | None = None,
     allow_unsigned: bool = False,
     write_literal_key: bool = False,
+    yes: bool = True,
+    confirm_fn: Callable[[str], bool] | None = None,
 ) -> str:
-    """Zero-clone client installer: fetches `/bundle.json`, verifies signature & skill names, and configures MCP + skills ([REQ-MCP-07, REQ-TRL-22])."""
+    """Zero-clone client installer: verifies Ed25519/HMAC signature, pinned hashes, and pre-write diff ([REQ-MCP-07, REQ-TRL-22, REQ-TRL-53])."""
     base = server_url.rstrip("/")
     if base.endswith("/mcp"):
         base = base[:-4]
@@ -403,15 +484,33 @@ def install_remote(
         raise ValueError(f"Invalid server_url: {server_url!r}")
     mcp_endpoint = f"{base}/mcp"
     bundle_endpoint = f"{base}/bundle.json"
+    if packs is not None:
+        clean_packs = [p.strip().lower() for p in packs if p and p.strip()]
+        if clean_packs:
+            bundle_endpoint = f"{bundle_endpoint}?{urlencode({'packs': ','.join(clean_packs)})}"
 
     resolved_key = (api_key or os.environ.get("TRELLIS_API_KEY", "")).strip()
     resolved_signing_key = (
         signing_key if signing_key is not None else os.environ.get("TRELLIS_BUNDLE_SIGNING_KEY", "")
     ).strip() or None
-    if not resolved_signing_key and not allow_unsigned:
+    env_signers = os.environ.get("TRELLIS_ALLOWED_SIGNERS", "").strip()
+    resolved_signers: Path | None = (
+        Path(allowed_signers).resolve()
+        if allowed_signers is not None
+        else (Path(env_signers).resolve() if env_signers else None)
+    )
+    env_pins = os.environ.get("TRELLIS_PIN_MANIFEST", "").strip()
+    resolved_pins: Path | None = (
+        Path(pin_manifest).resolve()
+        if pin_manifest is not None
+        else (Path(env_pins).resolve() if env_pins else None)
+    )
+
+    if not resolved_signers and not resolved_signing_key and not allow_unsigned:
         raise ValueError(
-            "Bundle signature verification is mandatory ([REQ-TRL-22]). "
-            "Pass --bundle-signing-key / TRELLIS_BUNDLE_SIGNING_KEY, or opt in explicitly with --allow-unsigned."
+            "Bundle signature verification is mandatory ([REQ-TRL-22, REQ-TRL-53]). "
+            "Pass --allowed-signers / TRELLIS_ALLOWED_SIGNERS (Ed25519) or --bundle-signing-key / TRELLIS_BUNDLE_SIGNING_KEY (HMAC), "
+            "or opt in explicitly with --allow-unsigned."
         )
 
     headers: dict[str, str] = {"Accept": "application/json"}
@@ -421,12 +520,32 @@ def install_remote(
     req = Request(bundle_endpoint, headers=headers, method="GET")
     from trellis_mcp.http_server import open_url_resilient
 
+    sig_mode = "unsigned"
     with open_url_resilient(req, timeout=15) as resp:
         raw = resp.read()
-        provided_sig = resp.headers.get("X-Trellis-Bundle-Signature")
-        if provided_sig is None and isinstance(resp.headers, dict):
-            provided_sig = resp.headers.get("x-trellis-bundle-signature")
-        if resolved_signing_key:
+        if resolved_signers is not None:
+            raw_ed_hdr = (_header_ci(resp.headers, "X-Trellis-Ed25519-Signature") or "").strip()
+            if not raw_ed_hdr:
+                raise ValueError(
+                    "Ed25519 bundle signature missing (X-Trellis-Ed25519-Signature) while --allowed-signers is configured; refusing install."
+                )
+            try:
+                sig_text = base64.b64decode(raw_ed_hdr.encode("ascii"), validate=True).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
+                raise ValueError(f"Malformed base64 Ed25519 bundle signature header: {exc}") from exc
+            ok_ed, signer_or_err = verify_bytes_ed25519(
+                raw,
+                sig_text,
+                resolved_signers,
+                namespace=DEFAULT_BUNDLE_NAMESPACE,
+            )
+            if not ok_ed:
+                raise ValueError(
+                    f"Ed25519 bundle signature verification failed ({signer_or_err}); refusing install ([REQ-TRL-53])."
+                )
+            sig_mode = f"Ed25519 ({signer_or_err})"
+        elif resolved_signing_key:
+            provided_sig = _header_ci(resp.headers, "X-Trellis-Bundle-Signature")
             if not provided_sig:
                 raise ValueError(
                     "Bundle signature missing but TRELLIS_BUNDLE_SIGNING_KEY is configured; refusing install."
@@ -438,7 +557,11 @@ def install_remote(
                 raise ValueError(
                     "Bundle signature verification failed (possible MITM or tampered server); refusing install."
                 )
+            sig_mode = "HMAC-SHA256"
         bundle = json.loads(raw.decode("utf-8"))
+
+    if resolved_pins is not None:
+        _verify_pinned_standards(bundle, resolved_pins)
 
     skills_map: dict[str, str] = dict(bundle.get("skills") or {})
     for skill_name in skills_map:
@@ -454,19 +577,74 @@ def install_remote(
     plugin_skills_dir = plugin_dir / "skills"
     claude_global_skills = home / ".claude" / "skills"
 
-    # Compute diff summary against existing installed files before writing ([REQ-TRL-22 / F6])
+    # Compute diff summary & unified diff preview against existing installed files before writing ([REQ-TRL-22, REQ-TRL-53])
     added_skills: list[str] = []
     updated_skills: list[str] = []
     unchanged_skills: list[str] = []
+    diff_chunks: list[str] = []
+
+    new_rules_text = str(bundle.get("rules_md", ""))
+    existing_rules_path = plugin_rules_dir / "AGENTS.md"
+    old_rules_text = (
+        existing_rules_path.read_text(encoding="utf-8", errors="ignore")
+        if existing_rules_path.exists()
+        else ""
+    )
+    if old_rules_text != new_rules_text:
+        diff_chunks.extend(
+            difflib.unified_diff(
+                old_rules_text.splitlines(keepends=True),
+                new_rules_text.splitlines(keepends=True),
+                fromfile="local/rules/AGENTS.md",
+                tofile="remote/rules/AGENTS.md",
+                n=2,
+            )
+        )
+
     for skill_name, skill_content in sorted(skills_map.items()):
         existing_path = plugin_skills_dir / skill_name / "SKILL.md"
         new_text = str(skill_content)
         if not existing_path.exists():
             added_skills.append(skill_name)
-        elif existing_path.read_text(encoding="utf-8", errors="ignore") != new_text:
-            updated_skills.append(skill_name)
+            diff_chunks.extend(
+                difflib.unified_diff(
+                    [],
+                    new_text.splitlines(keepends=True),
+                    fromfile="/dev/null",
+                    tofile=f"remote/skills/{skill_name}/SKILL.md",
+                    n=1,
+                )
+            )
         else:
-            unchanged_skills.append(skill_name)
+            old_text = existing_path.read_text(encoding="utf-8", errors="ignore")
+            if old_text != new_text:
+                updated_skills.append(skill_name)
+                diff_chunks.extend(
+                    difflib.unified_diff(
+                        old_text.splitlines(keepends=True),
+                        new_text.splitlines(keepends=True),
+                        fromfile=f"local/skills/{skill_name}/SKILL.md",
+                        tofile=f"remote/skills/{skill_name}/SKILL.md",
+                        n=2,
+                    )
+                )
+            else:
+                unchanged_skills.append(skill_name)
+
+    diff_preview = "".join(diff_chunks)
+    if not yes and diff_preview:
+        if confirm_fn is not None:
+            approved = bool(confirm_fn(diff_preview))
+        elif sys.stdin.isatty():
+            print(diff_preview[:8000])
+            answer = input("Apply these remote bundle changes? [y/N]: ").strip().lower()
+            approved = answer in ("y", "yes")
+        else:
+            raise ValueError(
+                "Confirmation required before writing remote bundle changes; re-run with --yes to apply non-interactively ([REQ-TRL-53])."
+            )
+        if not approved:
+            raise ValueError("Remote install cancelled after reviewing pre-write diff ([REQ-TRL-53]).")
 
     # Validate & merge MCP configs FIRST so malformed existing configs abort cleanly before partial writes
     auth_header_val = (
@@ -508,7 +686,7 @@ def install_remote(
         json.dumps(plugin_manifest, indent=2) + "\n", encoding="utf-8"
     )
     (plugin_rules_dir / "AGENTS.md").write_text(
-        str(bundle.get("rules_md", "")), encoding="utf-8"
+        new_rules_text, encoding="utf-8"
     )
 
     for skill_name, skill_content in sorted(skills_map.items()):
@@ -520,6 +698,7 @@ def install_remote(
     return (
         f"Installed remote `trellis-mcp` client (zero git clone):\n"
         f"- Remote MCP endpoint: `{mcp_endpoint}`\n"
+        f"- Signature verification: `{sig_mode}`\n"
         f"- Antigravity plugin: `{plugin_dir}`\n"
         f"- Global MCP config: `{home / '.gemini/config/mcp_config.json'}` (mode 0600, env-var token ref)\n"
         f"- Bundle diff: +{len(added_skills)} added, ~{len(updated_skills)} updated, ={len(unchanged_skills)} unchanged\n"
@@ -528,15 +707,16 @@ def install_remote(
 
 
 def render_remote_install_script(base_url: str) -> str:
-    """Render a hardened zero-clone POSIX shell script (`GET /install.sh`) ([REQ-TRL-22])."""
+    """Render a hardened zero-clone POSIX shell script (`GET /install.sh`) ([REQ-TRL-22, REQ-TRL-53])."""
     clean_base = base_url.rstrip("/")
     if not _SAFE_BASE_URL_RE.match(clean_base):
         raise ValueError(f"Refusing to render installer for unsafe base_url: {base_url!r}")
     return f"""#!/bin/sh
 # Zero-Clone Remote Installer for Trellis MCP ({clean_base})
-# Usage:
+# Usage (Ed25519 recommended, or HMAC):
 #   export TRELLIS_API_KEY="<your-team-api-key>"
-#   export TRELLIS_BUNDLE_SIGNING_KEY="<bundle-signing-key>"
+#   export TRELLIS_ALLOWED_SIGNERS="/path/to/allowed_signers"   # or TRELLIS_BUNDLE_SIGNING_KEY="<hmac-key>"
+#   export TRELLIS_PACKS="core,data,security"                   # optional (excludes reverse by default)
 #   curl -fsSL -H "Authorization: Bearer $TRELLIS_API_KEY" {clean_base}/install.sh | sh
 set -eu
 
@@ -546,24 +726,67 @@ if [ -z "${{TRELLIS_API_KEY:-}}" ]; then
   exit 1
 fi
 
-python3 - "{clean_base}" <<'PYEOF'
-import hashlib, hmac, json, os, re, shutil, sys, time
+PYTHON_BIN=""
+if command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+else
+  echo "Error: python3 or python is required to run the Trellis remote installer." >&2
+  exit 1
+fi
+
+"$PYTHON_BIN" - "{clean_base}" <<'PYEOF'
+import base64, hashlib, hmac, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 SKILL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{{0,62}}$")
 base = sys.argv[1].rstrip("/")
 key = os.environ["TRELLIS_API_KEY"].strip()
+allowed_signers = os.environ.get("TRELLIS_ALLOWED_SIGNERS", "").strip()
 signing_key = os.environ.get("TRELLIS_BUNDLE_SIGNING_KEY", "").strip()
 allow_unsigned = os.environ.get("TRELLIS_ALLOW_UNSIGNED", "").strip().lower() in ("1", "true", "yes")
-if not signing_key and not allow_unsigned:
-    sys.exit("Error: TRELLIS_BUNDLE_SIGNING_KEY is required (or set TRELLIS_ALLOW_UNSIGNED=1 explicitly).")
+packs = os.environ.get("TRELLIS_PACKS", "core,data,security").strip()
+if not allowed_signers and not signing_key and not allow_unsigned:
+    sys.exit("Error: TRELLIS_ALLOWED_SIGNERS or TRELLIS_BUNDLE_SIGNING_KEY is required (or set TRELLIS_ALLOW_UNSIGNED=1 explicitly).")
 
-req = Request(f"{{base}}/bundle.json", headers={{"Authorization": f"Bearer {{key}}", "Accept": "application/json"}})
+bundle_url = f"{{base}}/bundle.json?{{urlencode({{'packs': packs}})}}" if packs else f"{{base}}/bundle.json"
+req = Request(bundle_url, headers={{"Authorization": f"Bearer {{key}}", "Accept": "application/json"}})
 with urlopen(req, timeout=15) as resp:
     raw = resp.read()
-    provided_sig = resp.headers.get("X-Trellis-Bundle-Signature", "")
-    if signing_key:
+    if allowed_signers:
+        ed_hdr = (resp.headers.get("X-Trellis-Ed25519-Signature") or "").strip()
+        if not ed_hdr:
+            sys.exit("Error: Ed25519 bundle signature missing from server response; refusing install.")
+        ssh_keygen = shutil.which("ssh-keygen")
+        if not ssh_keygen:
+            sys.exit("Error: ssh-keygen is required to verify Ed25519 signatures.")
+        sig_bytes = base64.b64decode(ed_hdr.encode("ascii"))
+        principals = []
+        for line in Path(allowed_signers).read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if s and not s.startswith("#") and len(s.split()) >= 3:
+                principals.extend([p.strip() for p in s.split()[0].split(",") if p.strip()])
+        verified = False
+        with tempfile.TemporaryDirectory() as td:
+            sig_file = Path(td) / "bundle.sig"
+            sig_file.write_bytes(sig_bytes)
+            for principal in principals:
+                proc = subprocess.run(
+                    [ssh_keygen, "-Y", "verify", "-f", allowed_signers, "-I", principal, "-n", "trellis-bundle", "-s", str(sig_file)],
+                    input=raw,
+                    capture_output=True,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    verified = True
+                    break
+        if not verified:
+            sys.exit("Error: Ed25519 bundle signature verification failed; refusing install.")
+    elif signing_key:
+        provided_sig = resp.headers.get("X-Trellis-Bundle-Signature", "")
         if not provided_sig:
             sys.exit("Error: bundle signature missing from server response; refusing install.")
         expected = hmac.new(signing_key.encode("utf-8"), raw, hashlib.sha256).hexdigest()

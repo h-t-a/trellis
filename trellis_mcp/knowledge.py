@@ -9,9 +9,11 @@ not an absolute security boundary.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import math
 import re
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 from urllib.request import Request, urlopen
@@ -125,8 +127,6 @@ def _detect_doc_trust(rel: str, raw: str) -> bool:
 
 
 def _collect_corpus_chunks(workspace_root: Path | None) -> list[dict[str, Any]]:
-    root = workspace_root.resolve() if workspace_root and (workspace_root / "docs").exists() else PACKAGE_ROOT
-    cache_key = str(root)
     rel_globs = [
         "README.md",
         "CONTRIBUTING.md",
@@ -142,27 +142,29 @@ def _collect_corpus_chunks(workspace_root: Path | None) -> list[dict[str, Any]]:
         "docs/how-to-use.md",
         "docs/onboarding.md",
     ]
-    files: list[Path] = []
-    for pat in rel_globs:
-        files.extend(sorted(root.glob(pat)))
-    latest_mtime = max((f.stat().st_mtime for f in files if f.is_file()), default=0.0)
-    cache_sig = (len(files), latest_mtime)
-    cached = _INDEX_CACHE.get(cache_key)
-    if cached and cached[0] == cache_sig:
-        return cached[1]
 
-    chunks: list[dict[str, Any]] = []
-    for fpath in files:
-        if not fpath.is_file():
-            continue
-        rel = fpath.relative_to(root).as_posix()
+    disk_root: Path | None = None
+    zip_path: Path | None = None
+    if workspace_root is not None:
+        ws_res = workspace_root.resolve()
+        if ws_res.is_dir() and (ws_res / "docs").exists():
+            disk_root = ws_res
+        elif ws_res.is_file() and zipfile.is_zipfile(ws_res):
+            zip_path = ws_res
+    if disk_root is None and zip_path is None:
+        pkg_res = PACKAGE_ROOT.resolve()
+        if pkg_res.is_dir():
+            disk_root = pkg_res
+        elif pkg_res.is_file() and zipfile.is_zipfile(pkg_res):
+            zip_path = pkg_res
+
+    def _chunk_doc(rel: str, raw: str, out: list[dict[str, Any]]) -> None:
         is_rca = "rca" in rel.lower()
-        raw = fpath.read_text(encoding="utf-8", errors="ignore")
         access = _detect_doc_access_level(rel, raw)
         trusted = _detect_doc_trust(rel, raw)
         paragraphs = [p.strip() for p in re.split(r"\n{2,}", raw) if len(p.strip()) >= 40]
         for idx, para in enumerate(paragraphs[:40]):
-            chunks.append(
+            out.append(
                 {
                     "id": f"{rel}#p{idx + 1}",
                     "source": rel,
@@ -173,6 +175,55 @@ def _collect_corpus_chunks(workspace_root: Path | None) -> list[dict[str, Any]]:
                     "text": para[:900],
                 }
             )
+
+    if zip_path is not None:
+        cache_key = f"zip:{zip_path}"
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            matched_entries: list[str] = []
+            seen_entries: set[str] = set()
+            for entry in sorted(zf.namelist()):
+                if entry in seen_entries or entry.endswith("/"):
+                    continue
+                if any(
+                    entry.count("/") == pat.count("/") and fnmatch.fnmatch(entry, pat)
+                    for pat in rel_globs
+                ):
+                    seen_entries.add(entry)
+                    matched_entries.append(entry)
+            cache_sig = (len(matched_entries), zip_path.stat().st_mtime)
+            cached = _INDEX_CACHE.get(cache_key)
+            if cached and cached[0] == cache_sig:
+                return cached[1]
+            chunks: list[dict[str, Any]] = []
+            for entry in matched_entries:
+                try:
+                    raw = zf.read(entry).decode("utf-8", errors="ignore")
+                except (OSError, KeyError):
+                    continue
+                _chunk_doc(entry, raw, chunks)
+        _INDEX_CACHE[cache_key] = (cache_sig, chunks)
+        return chunks
+
+    if disk_root is None:
+        return []
+
+    cache_key = str(disk_root)
+    files: list[Path] = []
+    for pat in rel_globs:
+        files.extend(sorted(disk_root.glob(pat)))
+    latest_mtime = max((f.stat().st_mtime for f in files if f.is_file()), default=0.0)
+    cache_sig = (len(files), latest_mtime)
+    cached = _INDEX_CACHE.get(cache_key)
+    if cached and cached[0] == cache_sig:
+        return cached[1]
+
+    chunks = []
+    for fpath in files:
+        if not fpath.is_file():
+            continue
+        rel = fpath.relative_to(disk_root).as_posix()
+        raw = fpath.read_text(encoding="utf-8", errors="ignore")
+        _chunk_doc(rel, raw, chunks)
     _INDEX_CACHE[cache_key] = (cache_sig, chunks)
     return chunks
 
