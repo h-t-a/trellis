@@ -7,7 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-22
+
 ### Added
+
+- **`SPEC-004` Trust-Boundary Hardening & Clean OSS Release (`[REQ-TRL-46..62]`):**
+  - Added native zero-dependency Ed25519 signing/verification (`trellis_mcp/signing.py` wrapping `ssh-keygen -Y`) for human-only `--re-approve` Tier 3 reverse-engineering approvals (`docs/re/allowed_signers`, live SHA-256, UTC expiry `<=30d`, audit logs) and asymmetric bundle/deploy verification (`--allowed-signers`, `--deploy-allowed-signers`, `--bundle-ed25519-key`).
+  - Added client-side pinned per-standard SHA-256 manifest verification (`--pin-manifest`), pre-write unified diff confirmation (`--yes`), remote `?packs=` filtering (default `core,data,security`), global pack pruning (preserving custom non-Trellis skills), and safe JSON merging/backup in `editors.py`.
+  - Added SHA-pinned CI workflows (`.github/workflows/ci.yml`, `codeql.yml`, `release.yml`), grouped `.github/dependabot.yml`, widened Ruff (`E9, F, B, S`), and isolated-tempdir `.pyz` functional smoke testing.
+  - Added pure-stdlib Okapi BM25 + sparse TF-IDF hybrid search (`mode`: `hybrid`/`bm25`/`tfidf`) with 55-query strict source-match retrieval benchmark covering all 16 canonical standards.
+  - Refreshed `docs/standards/ai-bom.json` to verified late-2026 lineups with per-entry `source_url`, `verified_by`, `last_verified`, `deprecation`, and data-driven `task_priorities`; made `trellis_mcp/router.py` 100% data-driven and mapped `vllm-on-prem` to `openai/` (`http://127.0.0.1:8000/v1`).
+  - Upgraded all 18 `core` skills to the 6-section Skill Card schema enforced across all 32/32 skills by `trellis_doctor`, added `docs/references/{db-sqli-patterns,stride-mitigations,tcp-triage-ladder}/README.md`, archived `SPEC-003`/`SPEC-004`, added the 8-task A/B evaluation harness (`scripts/run_skill_ab_trials.py` + `docs/knowledge/skill-ab-trial-protocol.md`), and added `scripts/export-clean-snapshot.ps1`.
+- **`SPEC-003` Modular Skill Packs (`[REQ-TRL-31..45]`):**
+  - Restructured 32 `/pb-*` skills into 5 canonical packs (`core`, `data`, `security`, `network`, `reverse`) under `skills/` with `skills/skills.index.json`, `trellis_skill_route`, pack-selective `--packs` installs, and 4 domain standards (`database-standard.md`, `threat-modeling-guide.md`, `network-standard.md`, `re-policy.md`).
+- **`SPEC-002` Security Hardening & Supply-Chain Controls (`[REQ-TRL-17..30]`):**
+  - Added remote write blocks (`save_to_file`, `auto_fix`), `_is_within_root()` path containment, read-only member default scopes, separate deploy signing key, non-loopback TLS guard, Host/proxy protections, rolling TTL lockout eviction, and `docs/standards/trellis-threat-model.md`.
+
+### Changed
+
+- Finalized all canonical standards and templates in `docs/standards/` to `v1.0` (`0` draft/placeholder markers in `trellis_doctor`), renamed threat-model files unambiguously to `trellis-threat-model.md` and `threat-modeling-guide.md` (with backward-compatible aliases), and aligned IBAN classification (`Confidential`) and `<=40` line skill budgets.
+- Removed dead optional `numpy` extra from `pyproject.toml` and `trellis_mcp/knowledge.py`.
+
+### Fixed
+
+- Closed 5 P1 bugs: standalone `.pyz` zip asset loading (`skills.index.json`, `ai-bom.json`, knowledge corpus) + live `/admin/deploy` `workspace_root` reload; `prompts/get` path traversal containment; remote `trellis_search_knowledge` member clearance cap (`Internal` max) + active untrusted chunk wrapping; HTTP `/admin/session` lockout/Host/Origin/CSRF/audit + fail-closed `0.0.0.0` Host + trusted-proxy-only `X-Forwarded-Proto` + `--rotate-key` scope preservation + UI Reset Filters separation + safe unstarted `shutdown()`; `scripts/setup-vm-once.ps1` `LocalService` ACL & idempotency.
+- Fixed `find_similar_rcas()` per-cluster `kappas[assignments[idx]]` bug, `make_ollama_embedder()` `file://` URL scheme validation, `trellis_doctor(auto_fix=True)` status accounting, and `trellis_pipeline` forward stage-skip enforcement.
+
+### Earlier Pre-1.0 Additions (`0.1.0` -> `1.0.0`)
 
 - **Documentation Standard, Thin Rules & `/pb-doc` Skill (`[REQ-DOC-01..06]`):**
   - Added canonical `docs/standards/documentation-standard.md` covering Diátaxis separation, Git Docs-as-Code & wiki boundaries, C4/arc42/ADRs, API/DB/IaC/UI/code/ML contracts, SRE runbooks vs. playbooks, CI quality gates, `AGENTS.md` / `/llms.txt` v2, and an ISO/IEC/IEEE 29148:2018 & IEEE 1016-2009 compliance appendix.

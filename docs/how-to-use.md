@@ -95,7 +95,7 @@ This guide explains **how to use Trellis in daily work** and **which slash skill
   - `trellis_scan(path=".")` scans repository files for Luhn-valid PANs, JWTs, Myanmar NRCs, regional phones, IBANs, and credentials (and runs `pip-audit` if installed).
 - **MCP supply-chain & provenance audit (`/pb-mcp-audit`):**
   - `trellis_mcp_registry` checks `.mcp.json` / `.agents/mcp_config.json` against `docs/standards/approved-mcp-servers.json`.
-  - `trellis_verify(name="security-baseline", version="0.1")` verifies SHA-256 and optional HMAC-SHA256 integrity.
+  - `trellis_verify(name="security-baseline", version="1.0")` verifies SHA-256 and optional HMAC-SHA256 integrity.
   - `trellis_analytics(budget_tokens=2000000)` reports token usage, cost, and `OK`/`WARN`/`EXCEEDED` verdicts from `.trellis_usage.json`.
 
 ### Workflow E: Committing, Reviewing & Releasing Safely
@@ -116,7 +116,7 @@ This guide explains **how to use Trellis in daily work** and **which slash skill
 # 1. Install Trellis plugin & skills globally (~/.gemini/config & ~/.claude/skills)
 python -m trellis_mcp --install-global
 
-# 2. Sync .agents/skills/pb-* -> .claude/skills/ & .claude/commands/ and update MCP JSONs
+# 2. Sync skills/<pack>/pb-* -> .agents/skills/, .claude/skills/ & .claude/commands/ and update MCP JSONs
 python -m trellis_mcp --sync-workspace
 
 # 3. Validate rules, YAML frontmatter, skill line budgets & relative links

@@ -6,21 +6,28 @@ metadata: {pack: core, tier: 1, quota_class: M, standards: [testing-standard, ai
 
 # Skill: `/pb-test-writer` — Requirement-Linked Test Authoring & Verification
 
-**Canonical Standards:**
-- [docs/standards/testing-standard.md](../../docs/standards/testing-standard.md)
-- [docs/standards/ai-boundary.md](../../docs/standards/ai-boundary.md)
+**Canonical Standards:** [testing-standard.md](../../docs/standards/testing-standard.md) | [ai-boundary.md](../../docs/standards/ai-boundary.md)
 
-## Mandatory Rules
+## Gate
+- Tier 1 for authoring tests; Tier 3 hard prohibition against deleting, skipping (`@Disabled`, `.skip`, `unittest.skip`), or weakening existing tests, or using real customer/production data in fixtures.
 
-1. **Requirement Traceability:** State the exact `[REQ-NNN-XX]` requirement or defect scenario verified by each test.
-2. **Failing Test First (Red -> Green):** Ensure new behavior and bug-fix tests fail before the production change and pass after (scaffold via `trellis_test` when helpful).
-3. **Meaningful Assertions:** Assert specific outputs, state transitions, and error handling. Highlight all AI-written tests for **human review** in the Walkthrough artifact.
-4. **Never Delete, Skip, or Weaken Tests (Tier 3 Prohibition):** Never remove, mute, or weaken an existing test to make a build pass.
-5. **Synthetic Data Only (Tier 3 Prohibition):** Never use real customer or production data in test fixtures.
+## Fast Path
+1. Identify target test level (`unit`, `integration`, `contract`) and exact `[REQ-NNN-XX]` requirement IDs from the approved spec/plan.
+2. Scaffold or author failing `[REQ-NNN-XX]` tests first (optionally via `trellis_test` for Python, TypeScript, Java, or C#) using synthetic data only.
+3. Run the targeted test suite to confirm `Red` before production edits, then re-run the full suite after implementation to verify `Green`.
+4. Document every AI-authored test in [templates/walkthrough.md](../../templates/walkthrough.md) for human assertion review.
 
-## Execution Steps
+## Deep Path
+- For security controls or database SQLi/migration invariants, pair with `/pb-sec-defense-tests` or `/pb-db-sqli-defense` using benign negative test inputs.
 
-1. Consult [docs/standards/testing-standard.md](../../docs/standards/testing-standard.md) for the target test level (`unit`, `integration`, `contract`).
-2. Write the failing `[REQ-NNN-XX]` test (or run `trellis_test`), then run the targeted suite to confirm Red -> Green after implementation.
-3. Execute the full project test suite and confirm zero skipped or weakened tests.
-4. Document all new tests in [templates/walkthrough.md](../../templates/walkthrough.md) for human assertion review.
+## Output Contract
+- **Answer:** New `[REQ-NNN-XX]` test files/cases added and `Red -> Green` verification summary (<=5 lines).
+- **Evidence:** Cite test file paths, requirement IDs, exact CLI test runner output, and pass/fail counts.
+- **Limits:** Automated assertions verify specified behaviors only; human reviewers must audit test assertions for completeness.
+- **Next Step:** Hand off verified `Green` test suite and Walkthrough to `/pb-review` before opening a Pull Request.
+
+## Budget & Stop
+- Max files read: 4. Max tool calls: 6. Stop immediately if any existing test fails unexpectedly; diagnose root cause via `/pb-rca` instead of weakening assertions.
+
+## Verification
+- Confirm new tests fail before implementation (`Red`), full suite passes after (`Green`), and zero skipped/weakened tests exist in `git diff`.

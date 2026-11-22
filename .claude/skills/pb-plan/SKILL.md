@@ -6,24 +6,28 @@ metadata: {pack: core, tier: 2, quota_class: M, standards: [definition-of-done, 
 
 # Skill: `/pb-plan` — Implementation Plan & Tier 2 Approval Gate
 
-**Canonical Standards:**
-- [docs/standards/definition-of-done.md](../../../docs/standards/definition-of-done.md)
-- [docs/standards/ai-boundary.md](../../../docs/standards/ai-boundary.md)
-- [docs/standards/quota-efficiency.md](../../../docs/standards/quota-efficiency.md)
-- [docs/standards/testing-standard.md](../../../docs/standards/testing-standard.md)
-- [docs/standards/data-classification.md](../../../docs/standards/data-classification.md)
-- [docs/standards/git-convention.md](../../../docs/standards/git-convention.md)
-- **Template:** [templates/implementation-plan.md](../../../templates/implementation-plan.md)
+**Canonical Standards:** [definition-of-done.md](../../../docs/standards/definition-of-done.md) | [ai-boundary.md](../../../docs/standards/ai-boundary.md) | [quota-efficiency.md](../../../docs/standards/quota-efficiency.md) | [testing-standard.md](../../../docs/standards/testing-standard.md) | [templates/implementation-plan.md](../../../templates/implementation-plan.md)
 
-## Execution Steps
+## Gate
+- Mandatory Tier 2 human approval before modifying production code (`PAUSED_FOR_APPROVAL`). Refuse Tier 3 delegation (prod secrets, real PII/PAN, prod deploys, test weakening).
 
-1. **Classify AI Boundary Tier, Data Tier & Cost Class (`trellis_budget`, `trellis_classify`, `trellis_route_model`):**
-   - Determine whether the request is `Tier 1` (autonomous), `Tier 2` (AI drafts, human approves), or `Tier 3` (human-only). Refuse any `Tier 3` delegation (production secrets, real customer PII/PAN data, prod deployments, ledger sign-off, or weakening tests).
-   - Classify as **Class S** (1 file, Tier 1 only), **Class M** (2–5 files or any 1-file Tier 2 change), or **Class L** (cross-module/schema/SLA).
-   - Verify data classification (`trellis_classify`) and select an approved commercial/on-prem model (`trellis_route_model`).
-2. **Targeted Read-Only & Semantic Context Inspection (`trellis_search_knowledge`):**
-   - Query `trellis_search_knowledge` for matching standards or prior RCAs, then read only the specific `@file`s relevant to the task without making code edits.
-3. **Create Implementation Plan Artifact:**
-   - Resolve the human author/approver ethically (`trellis_pipeline` / `git config user.name` / OS display name, falling back to asking the user — never hardcode a single author) and draft the plan following [templates/implementation-plan.md](../../../templates/implementation-plan.md) (including an inline 4-section Micro-Spec for Class M tasks), listing branch name (`<type>/<slug>` per `/pb-git-convention`), exact files to touch, cross-model reviewer assignment (`trellis_pipeline`), and failing tests (`[REQ-NNN-XX]`) to write first.
-4. **STOP for Human Approval (`trellis_pipeline`):**
-   - Request human review from the resolved approver on the Implementation Plan artifact (`PAUSED_FOR_APPROVAL`) before modifying project code.
+## Fast Path
+1. Call `trellis_budget`, `trellis_classify`, and `trellis_route_model` to set AI Boundary Tier (`1`/`2`/`3`), Cost Class (`S`/`M`/`L`), data tier, and compliant model.
+2. Query `trellis_search_knowledge` for matching standards or prior RCAs, then read only directly affected `@file`s (read-only; zero edits).
+3. Draft [templates/implementation-plan.md](../../../templates/implementation-plan.md) with branch name (`<type>/<slug>`), exact touched files, cross-model reviewer, and failing `[REQ-NNN-XX]` tests first.
+4. Resolve human approver via `trellis_pipeline` / `git config user.name` and STOP for approval.
+
+## Deep Path
+- For Class L cross-module, schema, security, or SLA changes, author a full 10-section spec via `/pb-spec` and resolve open trade-offs via `/grill-me` before coding.
+
+## Output Contract
+- **Answer:** Task tier, cost class, affected file plan, and explicit human approval request (<=5 lines summary if saved as artifact).
+- **Evidence:** Cite `trellis_budget`/`trellis_classify` outputs, inspected file paths, and linked `[REQ-NNN-XX]` criteria.
+- **Limits:** Plan reflects pre-edit static inspection; unexpected runtime couplings discovered during coding trigger re-planning.
+- **Next Step:** Wait for human sign-off, then invoke `/pb-test-writer` to author failing `[REQ-NNN-XX]` tests first.
+
+## Budget & Stop
+- Max files read: 5. Max tool calls: 8. Stop immediately after presenting the Implementation Plan; write zero production code before approval.
+
+## Verification
+- Confirm plan covers exact files, rollback/risk notes, `[REQ-NNN-XX]` tests, and recorded human approval before any edit.

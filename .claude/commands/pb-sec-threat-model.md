@@ -22,7 +22,7 @@ metadata: {pack: security, tier: 2, quota_class: M, standards: [threat-modeling-
 5. Assign `[REQ-SEC-XX]` verification tests for every high-severity threat.
 
 ## Deep Path
-- For Class L or regulated systems, include supply-chain/MCP attack surfaces and residual-risk sign-off.
+- For Class L or regulated systems, include supply-chain/MCP attack surfaces and residual-risk sign-off per [docs/references/stride-mitigations/README.md](../../docs/references/stride-mitigations/README.md).
 
 ## Output Contract
 - **Answer:** Mermaid trust-boundary diagram and prioritized STRIDE threat & control table.

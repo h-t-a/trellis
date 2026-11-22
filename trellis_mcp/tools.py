@@ -1,4 +1,4 @@
-"""Implementation of the 8 callable Trellis MCP tools ([REQ-MCP-02]).
+"""Implementation of the 19 callable Trellis MCP tools ([REQ-MCP-02, REQ-P2-*, REQ-P3-*, REQ-TRL-*]).
 
 Each tool returns a standard MCP CallToolResult dictionary:
     {"content": [{"type": "text", "text": "..."}], "isError": False}
@@ -1366,6 +1366,20 @@ def tool_trellis_doctor(
                         std_path = root / "docs" / "standards" / f"{std}.md"
                         if not std_path.is_file():
                             findings.append(f"Skill `{rel}` references non-existent standard `{std}` (missing docs/standards/{std}.md)")
+        # Enforce 6-section Skill Card Schema across all skills ([REQ-TRL-60])
+        required_card_sections = (
+            "## Gate",
+            "## Fast Path",
+            "## Deep Path",
+            "## Output Contract",
+            "## Budget & Stop",
+            "## Verification",
+        )
+        missing_sections = [sec for sec in required_card_sections if sec not in content]
+        if missing_sections:
+            findings.append(
+                f"Skill `{rel}` missing required Skill Card section(s): {', '.join(missing_sections)}"
+            )
 
     # 3b. Validate skills/skills.index.json manifest ([REQ-TRL-31, REQ-TRL-32])
     index_path = root / "skills" / "skills.index.json"

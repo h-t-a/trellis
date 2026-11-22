@@ -1,6 +1,6 @@
 # Trellis (`trellis-mcp`) — Open-Source Multi-AI Engineering Standard & MCP Control Plane
 
-**Version:** `v0.1.0` (`SPEC-001` + `SPEC-002` Public OSS Hardening + `SPEC-003` Modular Skill Packs)  
+**Version:** `v1.0.0` (`SPEC-001`–`SPEC-004` Trust-Boundary Hardened OSS Release)  
 **Primary Tools Supported:** **Antigravity IDE**, **Claude Code**, **VS Code**, **JetBrains**, **Cursor**, and **Windsurf** (via `--emit-config`)  
 **Canonical Source of Truth:** [`docs/standards/`](./docs/standards/) & [`docs/specs/001-secure-multi-ai-trellis.md`](./docs/specs/001-secure-multi-ai-trellis.md)  
 **Zero-Dependency MCP Server & Installer:** [`trellis_mcp/`](./trellis_mcp/) (`python -m trellis_mcp`, pure Python 3.9+ stdlib with optional pluggable Ollama embeddings)
@@ -35,8 +35,9 @@ trellis/
 ├── .gitignore                       # Ignores CLAUDE.local.md, settings.local.json, .env, .trellis_keys.json, .trellis-audit.jsonl
 ├── .env.example                     # Safe environment variable placeholders
 ├── trellis_mcp/                     # Zero-dependency Python MCP Control Plane & Installer
-│   ├── __init__.py                  # Package version (0.1.0)
-│   ├── __main__.py                  # CLI (--serve-http, --emit-config, --sync-cache, --usage-report, --scopes, --rotate-key, etc.)
+│   ├── __init__.py                  # Package version (1.0.0)
+│   ├── __main__.py                  # CLI (--serve-http, --re-approve, --emit-config, --sync-cache, --usage-report, --scopes, --rotate-key, etc.)
+│   ├── signing.py                   # Zero-dependency Ed25519 helper wrapping native ssh-keygen -Y sign/verify
 │   ├── server.py                    # JSON-RPC 2.0 MCP server (19 tools, 32 /pb-* prompts, protocolVersion negotiation)
 │   ├── http_server.py               # Multi-threaded HTTP MCP/A2A server, hashed key store, Origin check, lockout, sessions
 │   ├── ui.py                        # Admin Dashboard SPA HTML/CSS/JS (dark/light themes, filters, pagination, key modals)
@@ -60,8 +61,9 @@ trellis/
 │   ├── test_spec_001_upgrades.py    # SPEC-001 hardening, vMF, router, pipeline, synthesis & skill sync tests ([REQ-TRL-01..16])
 │   ├── test_security_hardening_spec_002.py # SPEC-002 write isolation, path containment, deploy key, TLS & CI tests ([REQ-TRL-17..30])
 │   ├── test_skill_architecture.py   # SPEC-003 pack index, doctor linter, router & pack sync tests ([REQ-TRL-31..33])
+│   ├── test_v1_hardening_spec_004.py # SPEC-004 Ed25519 RE gate, P1 security, .pyz, CI, AI-BOM & release tests ([REQ-TRL-46..62])
 │   ├── test_vmf_bm25_benchmark.py   # Held-out 55-query retrieval benchmark: Okapi BM25 vs sparse TF-IDF cosine vs hybrid ([REQ-TRL-29, REQ-TRL-58])
-│   └── skill_evals/                 # Golden routing, schema & gate evaluations for data/security/network/reverse packs ([REQ-TRL-34..45])
+│   └── skill_evals/                 # Golden routing, 6-section card & gate evaluations for all 5 packs ([REQ-TRL-34..45, REQ-TRL-60])
 ├── .agents/                         # Antigravity IDE configuration
 │   ├── mcp_config.json              # Workspace MCP configuration for Antigravity IDE
 │   ├── skills.json                  # Skills manifest pointing to .agents/skills
@@ -75,7 +77,8 @@ trellis/
 │   ├── agents/                      # Read-only code-reviewer & security-auditor, plus test-writer
 │   └── hooks/                       # validate-bash.sh, secret-scan.sh, run-tests.sh
 ├── docs/
-│   ├── specs/                       # Approved feature specs (001-secure-multi-ai-trellis.md, 002-security-hardening.md)
+│   ├── specs/                       # Approved feature specs (001 through 004)
+│   ├── references/                  # On-demand Class L deep reference guides (db-sqli-patterns, stride-mitigations, tcp-triage-ladder)
 │   ├── standards/                   # SINGLE SOURCE OF TRUTH (Canonical Standards & Registries)
 │   │   ├── testing-standard.md
 │   │   ├── performance-sla.md
@@ -103,7 +106,7 @@ trellis/
 │   ├── how-to-use.md                # Practical scenario guide: when & how to use each /pb-* skill, MCP tool & CLI flag
 │   └── onboarding.md                # Developer onboarding, 3-surface command table & VM setup
 ├── templates/                       # Review gate templates (spec, implementation-plan, walkthrough, test-plan, PR)
-└── scripts/                         # setup-vm-once.ps1, build-and-deploy.ps1 & sync-tool-configs.md
+└── scripts/                         # setup-vm-once.ps1, build-and-deploy.ps1, run_skill_ab_trials.py, export-clean-snapshot.ps1 & sync-tool-configs.md
 ```
 
 ---
@@ -252,7 +255,7 @@ See the full [Deployment & Release Progress Guide (`docs/deployment-guide.md`)](
 
 ## 6. Verification & Automated Tests
 
-Run the full requirement-linked test suite (`78` tests covering `[REQ-MCP-01..10]`, `[REQ-P2-01..06]`, `[REQ-P3-01..07]`, `[REQ-TRL-01..45]`, `[REQ-DOC-01..06]`):
+Run the full requirement-linked test suite (`92` tests covering `[REQ-MCP-01..10]`, `[REQ-P2-01..06]`, `[REQ-P3-01..07]`, `[REQ-TRL-01..62]`, `[REQ-DOC-01..06]`):
 ```bash
 python -m unittest discover -s tests -v
 python -m trellis_mcp --sync-workspace

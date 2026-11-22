@@ -21,7 +21,7 @@ metadata: {pack: network, tier: 1, quota_class: S, standards: [network-standard,
 5. **HTTP & App:** Capture `curl -w` timing breakdown (`namelookup`, `connect`, `appconnect`, `starttransfer`) and status (`502`/`503`/`504`).
 
 ## Deep Path
-- For intermittent packet loss or resets, inspect MTU fragmentation, conntrack exhaustion, and keep-alive idle-timeout races.
+- For intermittent packet loss, MTU blackholes, or keep-alive idle races, consult [docs/references/tcp-triage-ladder/README.md](../../../docs/references/tcp-triage-ladder/README.md).
 
 ## Output Contract
 - **Answer:** Failing layer on the DNS -> TCP -> TLS -> HTTP ladder and root-cause hypothesis.

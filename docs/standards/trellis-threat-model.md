@@ -76,7 +76,7 @@ flowchart TD
 ### 4.1 Spoofing (Identity & Origin)
 - **Threat:** Attacker spoofs client IP via `X-Forwarded-For` to bypass rate limits, or crafts malicious `Host` headers for DNS rebinding.
 - **Mitigations:**
-  - `X-Forwarded-For` is only honored from explicitly configured `--trusted-proxy` IPs (`[REQ-TRL-23]`).
+  - `X-Forwarded-For` and `X-Forwarded-Proto` are only honored from explicitly configured `--trust-proxy` IPs (`[REQ-TRL-23, REQ-TRL-49]`).
   - `Host` header is validated against an allowlist (loopback + configured public URL) (`[REQ-TRL-21]`).
   - Plaintext tokens cannot authenticate without running `migrate_legacy_plaintext_keys()` (`[REQ-TRL-23]`).
   - Strict Origin validation on `/mcp` blocks arbitrary browser origins with `403 Forbidden` (`[REQ-TRL-01]`).
@@ -87,8 +87,8 @@ flowchart TD
   - Remote calls strictly reject `save_to_file` and `auto_fix` arguments (`[REQ-TRL-17]`).
   - Arguments starting with `_` (e.g. `_remote_mode`) are stripped from incoming requests before injecting server context (`[REQ-TRL-17]`).
   - Path containment helper `_is_within_root()` resolves paths and rejects symlink escapes or sibling directory escapes (`[REQ-TRL-19]`).
-  - `/admin/deploy` is disabled by default (`enable_remote_deploy=False`), requires a distinct `deploy_signing_key`, validates version monotonicity, and performs atomic replacement via temporary file swap (`[REQ-TRL-20]`).
-  - Remote installer verifies HMAC signatures by default (`[REQ-TRL-22]`).
+  - `/admin/deploy` is disabled by default (`enable_remote_deploy=False`), requires a distinct `deploy_signing_key` or asymmetric Ed25519 `--deploy-allowed-signers`, validates version monotonicity, and performs atomic replacement via temporary file swap (`[REQ-TRL-20, REQ-TRL-53]`).
+  - Remote installer verifies Ed25519 (`--allowed-signers`) or HMAC signatures, optional pinned per-standard SHA-256 digests (`--pin-manifest`), and pre-write unified diffs by default (`[REQ-TRL-22, REQ-TRL-53]`).
 
 ### 4.3 Repudiation (Auditability)
 - **Threat:** Malicious action performed on the server is denied by the user.
@@ -112,7 +112,7 @@ flowchart TD
 ### 4.6 Elevation of Privilege (Authorization)
 - **Threat:** Member token calls administrative tools; service registered as SYSTEM scheduled task runs arbitrary code as local SYSTEM (`F5`).
 - **Mitigations:**
-  - Member keys default to a strict read-only allowlist of 13 safe tools (`[REQ-TRL-18]`).
+  - Member keys default to a strict read-only allowlist of 14 safe tools and are capped at `Internal` clearance in remote `trellis_search_knowledge` (`[REQ-TRL-18, REQ-TRL-48]`).
   - VM bootstrap scripts remove SYSTEM scheduled task execution, WinRM `Any` IP listeners, and hardcoded local directories (`[REQ-TRL-24]`).
   - TLS enforcement: non-loopback bindings (`0.0.0.0`) refuse to start without TLS certificates unless `--insecure-http` is passed explicitly (`[REQ-TRL-21]`).
 

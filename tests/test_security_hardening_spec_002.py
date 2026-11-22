@@ -353,6 +353,8 @@ class TestSpec002SecurityHardening(unittest.TestCase):
                 zf.writestr("trellis_mcp/__main__.py", "def main(): return 0\n")
             return b"#!/usr/bin/env python3\n" + buf.getvalue()
 
+        from trellis_mcp import __version__
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             ws = tmp_dir / "vm_runtime"
@@ -360,8 +362,10 @@ class TestSpec002SecurityHardening(unittest.TestCase):
             audit_path = tmp_dir / "audit.jsonl"
             admin_token = "admin-token-deploy-test"
             deploy_secret = "separate-ci-deploy-signing-key"
-            pyz_v1 = _make_pyz("0.1.0")
-            pyz_v2 = _make_pyz("0.2.0")
+            cur_parts = [int(p) for p in __version__.split(".")[:3]]
+            next_ver = f"{cur_parts[0]}.{cur_parts[1] + 1}.0"
+            pyz_v1 = _make_pyz(__version__)
+            pyz_v2 = _make_pyz(next_ver)
             pyz_old = _make_pyz("0.0.9")
 
             # 1. Disabled by default -> 403 even with valid admin token & signature
@@ -437,10 +441,10 @@ class TestSpec002SecurityHardening(unittest.TestCase):
                 code_replay, _ = _post_deploy(pyz_v1, deploy_secret)
                 self.assertEqual(code_replay, 409)
 
-                # Higher version v0.2.0 succeeds and saves .pyz.bak rollback backup
+                # Higher version succeeds and saves .pyz.bak rollback backup
                 code_v2, body_v2 = _post_deploy(pyz_v2, deploy_secret)
                 self.assertEqual(code_v2, 200)
-                self.assertEqual(body_v2["deployed_version"], "0.2.0")
+                self.assertEqual(body_v2["deployed_version"], next_ver)
                 self.assertTrue((ws / "trellis-mcp.pyz.bak").exists())
                 self.assertEqual((ws / "trellis-mcp.pyz.bak").read_bytes(), pyz_v1)
                 self.assertEqual((ws / "trellis-mcp.pyz").read_bytes(), pyz_v2)

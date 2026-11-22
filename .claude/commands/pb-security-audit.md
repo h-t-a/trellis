@@ -6,17 +6,27 @@ metadata: {pack: core, tier: 2, quota_class: M, standards: [security-baseline, a
 
 # Skill: `/pb-security-audit` — Security & AI Boundary Audit (Alias of `/pb-sec-review`)
 
-> **Canonical Alias Notice:** `/pb-security-audit` is maintained for backward compatibility and delegates directly to [/pb-sec-review](../../skills/security/pb-sec-review/SKILL.md).
+**Canonical Alias & Standards:** Delegates to [/pb-sec-review](../../skills/security/pb-sec-review/SKILL.md) | [security-baseline.md](../../docs/standards/security-baseline.md) | [ai-boundary.md](../../docs/standards/ai-boundary.md)
 
-**Canonical Standards:**
-- [docs/standards/security-baseline.md](../../docs/standards/security-baseline.md)
-- [docs/standards/ai-boundary.md](../../docs/standards/ai-boundary.md)
+## Gate
+- Tier 2 security review gate; enforces zero-weaponization guardrails and Tier 3 exclusions (never echo secrets/PANs or craft offensive exploits).
 
-## Execution Steps
+## Fast Path
+1. Delegate primary vulnerability review workflow and OWASP Top 10 sink checks to [pb-sec-review](../../skills/security/pb-sec-review/SKILL.md).
+2. Run `trellis_scan` and `trellis_mcp_registry` to verify zero secrets/tokens/Luhn PANs, `.gitignore` hygiene, `DB_READONLY=true`, and intact `.claude/settings.json` hooks.
+3. Classify findings into **Critical (Tier 3 / Secret Leak)**, **Human Approval Required (Tier 2)**, and **Passed Baseline Controls**.
 
-1. **Delegate to `/pb-sec-review`:**
-   - Follow all steps, zero-weaponization guardrails, and output contracts in [pb-sec-review](../../skills/security/pb-sec-review/SKILL.md).
-2. **Baseline Quick-Checks (`trellis_scan`, `trellis_mcp_registry`):**
-   - Verify zero secrets/tokens/Luhn PANs in code or AI context files, verify `.gitignore` hygiene, confirm `DB_READONLY=true` and intact `.claude/settings.json` hooks, and flag any Tier 2/3 AI boundary risks.
-3. **Report Findings:**
-   - Summarize results in [templates/walkthrough.md](../../templates/walkthrough.md) grouped by **Critical (Tier 3 / Secret Leak)**, **Human Approval Required (Tier 2)**, and **Passed Baseline Controls**.
+## Deep Path
+- For architecture-level trust boundary analysis or regulatory audits, follow up with `/pb-sec-threat-model` and `/pb-sec-standards-map`.
+
+## Output Contract
+- **Answer:** Audit pass/fail status and prioritized security/AI-boundary findings (<=5 lines).
+- **Evidence:** Cite exact file:line locations, `trellis_scan` / `trellis_mcp_registry` outputs, and violated baseline controls.
+- **Limits:** Static code/config audit only; dynamic infrastructure pentesting and production firewall checks are out of scope.
+- **Next Step:** Record findings in [templates/walkthrough.md](../../templates/walkthrough.md) and add benign regression tests via `/pb-sec-defense-tests`.
+
+## Budget & Stop
+- Max files read: 5. Max tool calls: 8. Stop immediately if active production credentials or unredacted customer PANs are exposed.
+
+## Verification
+- Confirm `trellis_scan`, `trellis_mcp_registry`, and `/pb-sec-review` defensive checks pass with zero critical findings.
