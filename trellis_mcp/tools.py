@@ -37,6 +37,7 @@ STANDARD_FILE_MAP: dict[str, str] = {
     "data-classification": "docs/standards/data-classification.md",
     "documentation-standard": "docs/standards/documentation-standard.md",
     "database-standard": "docs/standards/database-standard.md",
+    "threat-modeling": "docs/standards/threat-modeling.md",
     "spec-template": "templates/spec-template.md",
     "implementation-plan": "templates/implementation-plan.md",
     "walkthrough": "templates/walkthrough.md",

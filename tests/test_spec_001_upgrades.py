@@ -500,6 +500,10 @@ class TestSpec001Upgrades(unittest.TestCase):
             "pb-db-sqli-defense",
             "pb-db-review",
             "pb-db-migration",
+            "pb-sec-threat-model",
+            "pb-sec-review",
+            "pb-sec-standards-map",
+            "pb-sec-defense-tests",
         }
         # Confirm no duplicate standalone code-review folder remains and all skills use pb-*
         skill_dirs = {p.parent.name for p in (REPO_ROOT / ".agents" / "skills").glob("*/SKILL.md")}
