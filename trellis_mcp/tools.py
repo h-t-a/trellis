@@ -20,9 +20,22 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from trellis_mcp.audit import TrellisAuditLogger
 from trellis_mcp.identity import resolve_approver_from_args
+from trellis_mcp.signing import (
+    DEFAULT_RE_AUTH_NAMESPACE,
+    compute_file_sha256,
+    sign_re_authorization_file,
+    verify_file_ed25519,
+)
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
+SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def validate_skill_name(name: str) -> bool:
+    """Return True iff `name` is a safe single-segment lowercase skill identifier ([REQ-TRL-22, REQ-TRL-47])."""
+    return bool(isinstance(name, str) and SKILL_NAME_RE.match(name))
 
 STANDARD_FILE_MAP: dict[str, str] = {
     "testing-standard": "docs/standards/testing-standard.md",
@@ -200,17 +213,26 @@ def _is_within_root(
 
 
 def read_bundled_text(rel_path: str, workspace_root: Path | None = None) -> str | None:
-    """Read a bundled markdown/resource file from disk or from a standalone .pyz zip archive ([REQ-MCP-09])."""
-    norm_rel = rel_path.replace("\\", "/").lstrip("/")
+    """Read a bundled markdown/resource file from disk or from a standalone .pyz zip archive ([REQ-MCP-09, REQ-TRL-47])."""
+    raw = str(rel_path or "").replace("\\", "/")
+    if "\x00" in raw:
+        return None
+    norm_rel = raw.lstrip("/")
+    parts = [p for p in norm_rel.split("/") if p]
+    if not parts or any(p in ("..", ".") for p in parts):
+        return None
+    safe_rel = "/".join(parts)
     for base in (workspace_root, PACKAGE_ROOT):
         if base is not None and base.is_dir():
-            candidate = base / norm_rel
+            candidate = base / safe_rel
+            if not _is_within_root(base, candidate):
+                continue
             if candidate.is_file():
                 return candidate.read_text(encoding="utf-8")
         if base is not None and base.is_file() and zipfile.is_zipfile(base):
             with zipfile.ZipFile(base, "r") as zf:
-                if norm_rel in zf.namelist():
-                    return zf.read(norm_rel).decode("utf-8")
+                if safe_rel in zf.namelist():
+                    return zf.read(safe_rel).decode("utf-8")
     return None
 
 
@@ -1173,7 +1195,8 @@ def tool_trellis_doctor(
             if norm.endswith(("CLAUDE.md", "GEMINI.md")) and len(content.splitlines()) >= 200:
                 findings.append(f"`{norm}` exceeds <200 line budget")
 
-        status = "HEALTHY" if not findings or (auto_fix and fixes_applied) else "ISSUES_FOUND"
+        unfixed_inline = max(0, len(findings) - (len(fixes_applied) if auto_fix else 0))
+        status = "HEALTHY" if unfixed_inline == 0 else "ISSUES_FOUND"
         findings_text = "\n".join(f"- {f}" for f in findings) if findings else "- Zero configuration issues detected."
         fixes_text = "\n".join(f"- {fx}" for fx in fixes_applied) if fixes_applied else "- None"
         extra_section = ("\n## Remediated File Contents\n" + "\n\n".join(remediated_blobs)) if remediated_blobs else ""
@@ -1209,6 +1232,8 @@ def tool_trellis_doctor(
     else:
         root = Path(str(raw_path)).resolve() if raw_path else _resolve_root(workspace_root)
 
+    resolved_findings = 0
+
     # 1. Check .agents/rules/*.md for YAML frontmatter (F02)
     rules_dir = root / ".agents" / "rules"
     if rules_dir.exists():
@@ -1233,6 +1258,7 @@ def tool_trellis_doctor(
                     )
                     rule_file.write_text(fixed_content, encoding="utf-8")
                     fixes_applied.append(f"Fixed YAML frontmatter in `.agents/rules/{rule_file.name}`")
+                    resolved_findings += 1
 
     # 2. Check legacy .agents/workflows/*.md (F01)
     workflows_dir = root / ".agents" / "workflows"
@@ -1251,6 +1277,7 @@ def tool_trellis_doctor(
                 for lf in legacy_files:
                     lf.unlink()
                 fixes_applied.append(f"Fixed: Removed {len(legacy_files)} deprecated `.agents/workflows/*.md` file(s)")
+                resolved_findings += 1
 
     # 3. Check SKILL.md line budget (<=40 lines), frontmatter metadata, and standards links ([REQ-TRL-32])
     skill_candidates: list[Path] = []
@@ -1403,6 +1430,7 @@ def tool_trellis_doctor(
         "CHANGELOG.md",
         "SECURITY.md",
         "docs/**/*.md",
+        "skills/**/*.md",
         "templates/*.md",
         ".agents/**/*.md",
         ".claude/**/*.md",
@@ -1476,9 +1504,10 @@ def tool_trellis_doctor(
         else "- No draft markers detected."
     )
 
+    unfixed_count = max(0, len(findings) - resolved_findings)
     if dry_run and fixes_applied:
         status = "DRY_RUN"
-    elif not findings or (auto_fix and not dry_run and fixes_applied):
+    elif unfixed_count == 0:
         status = "HEALTHY"
     else:
         status = "ISSUES_FOUND"
@@ -1950,60 +1979,371 @@ def tool_trellis_mcp_registry(
 
 
 _SAFE_RE_TARGET_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+_RE_MAX_EXPIRY_DAYS = 30
+_RE_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _RE_AUTH_REQUIRED_FIELDS: tuple[str, ...] = (
+    "record id",
     "ownership basis",
     "authorized scope",
     "lab isolation",
     "human approver",
+    "artifact sha-256",
+    "expires at",
+)
+_RE_PLACEHOLDER_EXACT = {
+    "tbd",
+    "todo",
+    "n/a",
+    "na",
+    "none",
+    "null",
+    "pending",
+    "unknown",
+    "placeholder",
+    "changeme",
+    "fill me",
+    "...",
+    "-",
+}
+_RE_SELF_APPROVAL_RE = re.compile(
+    r"\b(self[- ]approved?|ai[- ]approved?|autonomous|agent|llm|bot)\b",
+    re.IGNORECASE,
 )
 
 
-def check_re_authorization(
-    target: str, workspace_root: Path | None = None
-) -> tuple[bool, str]:
-    """Fail-closed Tier 3 authorization gate for reverse engineering targets ([REQ-TRL-43])."""
+def _is_placeholder_re_value(value: str, *, field_name: str = "") -> bool:
+    """Return True if a Tier 3 RE authorization field value is empty, bracketed, or placeholder."""
+    clean = value.strip().strip("`").strip()
+    if len(clean) < 3:
+        return True
+    lower = clean.lower()
+    if lower in _RE_PLACEHOLDER_EXACT:
+        return True
+    if (clean.startswith("<") and clean.endswith(">")) or (clean.startswith("[") and clean.endswith("]")):
+        return True
+    if re.search(r"\b(tbd|todo|placeholder|changeme)\b", lower):
+        return True
+    if field_name.lower() == "human approver" and _RE_SELF_APPROVAL_RE.search(clean):
+        return True
+    return False
+
+
+def _parse_re_auth_fields(content: str) -> dict[str, str]:
+    """Extract markdown `- **Field:** value` pairs from a Tier 3 RE authorization document."""
+    fields: dict[str, str] = {}
+    for line in content.splitlines():
+        m = re.match(r"^\s*(?:[-*]\s+)?\*\*([^*:]+?):\*\*\s*(.*?)\s*$", line)
+        if not m:
+            m = re.match(r"^\s*(?:[-*]\s+)?([A-Za-z0-9 _-]+?):\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        key = m.group(1).strip().lower()
+        val = m.group(2).strip().strip("`").strip()
+        if key:
+            fields[key] = val
+    return fields
+
+
+def _parse_iso_utc(raw: str) -> datetime | None:
+    text = raw.strip().strip("`").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _audit_re_event(
+    audit_log_path: Path | str | None,
+    *,
+    target: str,
+    decision: str,
+    status: int,
+    tool: str = "check_re_authorization",
+    record_id: str | None = None,
+    approver: str | None = None,
+    reason: str = "",
+) -> None:
+    raw_path = audit_log_path if audit_log_path is not None else os.environ.get("TRELLIS_AUDIT_LOG", "").strip()
+    if not raw_path:
+        return
+    try:
+        logger = TrellisAuditLogger(Path(raw_path))
+        logger.record(
+            client_ip="local",
+            key_id=approver or "re-gate",
+            role="tier3-gate",
+            method="RE_GATE",
+            path=f"docs/re/{target}-authorization.md",
+            status=status,
+            latency_ms=0.0,
+            tool=tool,
+            decision=decision,
+            note=f"target={target};record_id={record_id or 'none'};approver={approver or 'unknown'};reason={reason[:160]}",
+        )
+    except OSError:
+        pass
+
+
+def create_re_authorization(
+    *,
+    target: str,
+    artifact_path: Path | str,
+    ownership_basis: str,
+    authorized_scope: str,
+    lab_isolation: str,
+    human_approver: str,
+    expires_days: int | float = 7,
+    signing_key: Path | str,
+    workspace_root: Path | None = None,
+    record_id: str | None = None,
+) -> dict[str, Any]:
+    """Create and Ed25519-sign a Tier 3 reverse engineering authorization record ([REQ-TRL-46])."""
     clean_target = str(target or "").strip()
     if not clean_target or not _SAFE_RE_TARGET_RE.match(clean_target) or ".." in clean_target:
-        return (
-            False,
-            "BLOCKED: Invalid reverse engineering target identifier. "
-            "Use a safe slug and run /pb-re-authorize first ([REQ-TRL-43]).",
+        raise ValueError("Invalid target slug for Tier 3 RE authorization.")
+
+    for label, val in (
+        ("Ownership Basis", ownership_basis),
+        ("Authorized Scope", authorized_scope),
+        ("Lab Isolation", lab_isolation),
+        ("Human Approver", human_approver),
+    ):
+        if _is_placeholder_re_value(str(val or ""), field_name=label):
+            raise ValueError(f"Field `{label}` must be a non-empty, non-placeholder human-authored value.")
+
+    try:
+        exp_days = float(expires_days)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("`expires_days` must be a positive number <= 30.") from exc
+    if exp_days <= 0 or exp_days > _RE_MAX_EXPIRY_DAYS:
+        raise ValueError(f"`expires_days` must be > 0 and <= {_RE_MAX_EXPIRY_DAYS} days ([REQ-TRL-46]).")
+
+    art = Path(artifact_path).resolve()
+    if not art.is_file():
+        raise ValueError(f"Target artifact does not exist: {art}")
+
+    key_path = Path(signing_key).resolve()
+    if not key_path.is_file():
+        raise ValueError(f"Ed25519 signing private key does not exist: {key_path}")
+
+    root = _resolve_root(workspace_root)
+    if root.is_dir() and _is_within_root(root, key_path):
+        raise ValueError(
+            "Ed25519 signing private key must be stored OUTSIDE the workspace root so AI agents cannot read it ([REQ-TRL-46])."
         )
+
+    record_path = root / "docs" / "re" / f"{clean_target}-authorization.md"
+    if not _is_within_root(root, record_path):
+        raise ValueError("Authorization record path escapes workspace root ([REQ-TRL-19, REQ-TRL-46]).")
+
+    artifact_sha256 = compute_file_sha256(art)
+    now = datetime.now(timezone.utc)
+    issued_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires_at = (now + timedelta(days=exp_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rec_id = (record_id or f"RE-{clean_target.upper()}-{now.strftime('%Y%m%d%H%M%S')}").strip()
+
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    md = (
+        f"# Tier 3 Reverse Engineering Authorization: `{clean_target}`\n\n"
+        f"- **Record ID:** `{rec_id}`\n"
+        f"- **Target:** `{clean_target}`\n"
+        f"- **Artifact Name:** `{art.name}`\n"
+        f"- **Artifact SHA-256:** `{artifact_sha256}`\n"
+        f"- **Ownership Basis:** {ownership_basis.strip()}\n"
+        f"- **Authorized Scope:** {authorized_scope.strip()}\n"
+        f"- **Lab Isolation:** {lab_isolation.strip()}\n"
+        f"- **Human Approver:** {human_approver.strip()}\n"
+        f"- **Issued At:** `{issued_at}`\n"
+        f"- **Expires At:** `{expires_at}`\n"
+    )
+    record_path.write_text(md, encoding="utf-8", newline="\n")
+    sig_path = sign_re_authorization_file(record_path, key_path)
+    return {
+        "record_id": rec_id,
+        "target": clean_target,
+        "record_path": str(record_path),
+        "signature_path": str(sig_path),
+        "artifact_sha256": artifact_sha256,
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "human_approver": human_approver.strip(),
+    }
+
+
+def check_re_authorization(
+    target: str,
+    workspace_root: Path | None = None,
+    *,
+    artifact_path: Path | str | None = None,
+    audit_log_path: Path | str | None = None,
+) -> tuple[bool, str]:
+    """Fail-closed cryptographic Tier 3 authorization gate for reverse engineering targets ([REQ-TRL-43, REQ-TRL-46])."""
+    clean_target = str(target or "").strip()
+
+    def _deny(msg: str, *, record_id: str | None = None, approver: str | None = None) -> tuple[bool, str]:
+        _audit_re_event(
+            audit_log_path,
+            target=clean_target or "invalid",
+            decision="deny:re_auth",
+            status=403,
+            record_id=record_id,
+            approver=approver,
+            reason=msg,
+        )
+        return False, msg
+
+    if not clean_target or not _SAFE_RE_TARGET_RE.match(clean_target) or ".." in clean_target:
+        return _deny(
+            "BLOCKED: Invalid reverse engineering target identifier. "
+            "Use a safe slug and run `trellis-mcp --re-approve` (/pb-re-authorize) first ([REQ-TRL-43, REQ-TRL-46])."
+        )
+
     root = _resolve_root(workspace_root)
     candidate = root / "docs" / "re" / f"{clean_target}-authorization.md"
     if not _is_within_root(root, candidate):
-        return (
-            False,
-            "BLOCKED: Authorization path escapes workspace root ([REQ-TRL-19, REQ-TRL-43]).",
-        )
+        return _deny("BLOCKED: Authorization path escapes workspace root ([REQ-TRL-19, REQ-TRL-43]).")
     if not candidate.is_file():
-        return (
-            False,
+        return _deny(
             f"BLOCKED: Missing authorization record at `docs/re/{clean_target}-authorization.md`. "
-            "Run `/pb-re-authorize` and obtain human sign-off first ([REQ-TRL-43]).",
+            "Run `trellis-mcp --re-approve` (/pb-re-authorize) and obtain Ed25519 human sign-off first ([REQ-TRL-43, REQ-TRL-46])."
         )
+
+    sig_path = candidate.with_name(candidate.name + ".sig")
+    allowed_signers = root / "docs" / "re" / "allowed_signers"
+    if not _is_within_root(root, sig_path) or not sig_path.is_file():
+        return _deny(
+            f"BLOCKED: Missing detached Ed25519 signature `docs/re/{clean_target}-authorization.md.sig`. "
+            "Agent-written unsigned records are prohibited; a human approver must sign via `trellis-mcp --re-approve` ([REQ-TRL-46])."
+        )
+    if not _is_within_root(root, allowed_signers) or not allowed_signers.is_file():
+        return _deny(
+            "BLOCKED: Missing `docs/re/allowed_signers` public key trust file. "
+            "Configure human approver Ed25519 public key before RE analysis ([REQ-TRL-46])."
+        )
+
     try:
         content = candidate.read_text(encoding="utf-8")
     except OSError as exc:
-        return False, f"BLOCKED: Unable to read authorization file: {exc}"
-    lower_content = content.lower()
-    missing = [field for field in _RE_AUTH_REQUIRED_FIELDS if field not in lower_content]
-    if missing:
-        return (
-            False,
-            f"BLOCKED: Incomplete authorization record `docs/re/{clean_target}-authorization.md` "
-            f"(missing: {', '.join(missing)}). Complete `/pb-re-authorize` first ([REQ-TRL-43]).",
-        )
-    return (
-        True,
-        f"AUTHORIZED: Valid Tier 3 authorization record verified at `docs/re/{clean_target}-authorization.md`.",
+        return _deny(f"BLOCKED: Unable to read authorization file: {exc}")
+
+    fields = _parse_re_auth_fields(content)
+    record_id = fields.get("record id") or None
+    approver = fields.get("human approver") or None
+
+    sig_ok, signer_or_err = verify_file_ed25519(
+        candidate,
+        sig_path,
+        allowed_signers,
+        namespace=DEFAULT_RE_AUTH_NAMESPACE,
     )
+    if not sig_ok:
+        return _deny(
+            f"BLOCKED: Ed25519 signature verification failed for `docs/re/{clean_target}-authorization.md` ({signer_or_err}) ([REQ-TRL-46]).",
+            record_id=record_id,
+            approver=approver,
+        )
+
+    missing = [field for field in _RE_AUTH_REQUIRED_FIELDS if not fields.get(field)]
+    if missing:
+        return _deny(
+            f"BLOCKED: Incomplete authorization record `docs/re/{clean_target}-authorization.md` "
+            f"(missing: {', '.join(missing)}). Complete `/pb-re-authorize` via `trellis-mcp --re-approve` ([REQ-TRL-43, REQ-TRL-46]).",
+            record_id=record_id,
+            approver=approver,
+        )
+
+    for field in ("record id", "ownership basis", "authorized scope", "lab isolation", "human approver"):
+        if _is_placeholder_re_value(fields[field], field_name=field):
+            return _deny(
+                f"BLOCKED: Authorization field `{field}` contains an empty or placeholder value ([REQ-TRL-46]).",
+                record_id=record_id,
+                approver=approver,
+            )
+
+    expected_sha = fields["artifact sha-256"].strip().lower()
+    if not _RE_SHA256_RE.match(expected_sha):
+        return _deny(
+            "BLOCKED: Authorization `Artifact SHA-256` must be a valid 64-character hex SHA-256 digest ([REQ-TRL-46]).",
+            record_id=record_id,
+            approver=approver,
+        )
+
+    if artifact_path is not None:
+        art = Path(artifact_path)
+        if not art.is_file():
+            return _deny(
+                f"BLOCKED: Target artifact file not found for SHA-256 verification: `{art}` ([REQ-TRL-46]).",
+                record_id=record_id,
+                approver=approver,
+            )
+        actual_sha = compute_file_sha256(art).lower()
+        if not hmac.compare_digest(actual_sha, expected_sha):
+            return _deny(
+                f"BLOCKED: Live artifact SHA-256 mismatch for `{art.name}` "
+                f"(expected `{expected_sha[:12]}...`, got `{actual_sha[:12]}...`) ([REQ-TRL-46]).",
+                record_id=record_id,
+                approver=approver,
+            )
+
+    expires_raw = fields["expires at"]
+    expires_dt = _parse_iso_utc(expires_raw)
+    if expires_dt is None:
+        return _deny(
+            f"BLOCKED: Invalid ISO-8601 UTC `Expires At` timestamp (`{expires_raw}`) ([REQ-TRL-46]).",
+            record_id=record_id,
+            approver=approver,
+        )
+    now = datetime.now(timezone.utc)
+    if expires_dt <= now:
+        return _deny(
+            f"BLOCKED: Authorization record `{record_id}` expired at `{expires_raw}` ([REQ-TRL-46]).",
+            record_id=record_id,
+            approver=approver,
+        )
+    if (expires_dt - now) > timedelta(days=_RE_MAX_EXPIRY_DAYS, minutes=5):
+        return _deny(
+            f"BLOCKED: Authorization expiry `{expires_raw}` exceeds maximum {_RE_MAX_EXPIRY_DAYS}-day window ([REQ-TRL-46]).",
+            record_id=record_id,
+            approver=approver,
+        )
+    issued_raw = fields.get("issued at")
+    if issued_raw:
+        issued_dt = _parse_iso_utc(issued_raw)
+        if issued_dt is not None and (expires_dt - issued_dt) > timedelta(days=_RE_MAX_EXPIRY_DAYS, minutes=5):
+            return _deny(
+                f"BLOCKED: Authorization duration (`{issued_raw}` -> `{expires_raw}`) exceeds {_RE_MAX_EXPIRY_DAYS} days ([REQ-TRL-46]).",
+                record_id=record_id,
+                approver=approver,
+            )
+
+    ok_msg = (
+        f"AUTHORIZED: Valid Ed25519-signed Tier 3 authorization record `{record_id}` "
+        f"verified at `docs/re/{clean_target}-authorization.md` "
+        f"(signer=`{signer_or_err}`, approver=`{approver}`, expires=`{expires_raw}`)."
+    )
+    _audit_re_event(
+        audit_log_path,
+        target=clean_target,
+        decision="allow:re_auth",
+        status=200,
+        record_id=record_id,
+        approver=approver,
+        reason=f"signer={signer_or_err}",
+    )
+    return True, ok_msg
 
 
 def tool_trellis_skill_route(
     args: dict[str, Any], workspace_root: Path | None = None
 ) -> dict[str, Any]:
-    """Deterministically route a task description to the optimal Trellis skill, pack, and gate ([REQ-TRL-33, REQ-TRL-43])."""
+    """Deterministically route a task description to the optimal Trellis skill, pack, and gate ([REQ-TRL-33, REQ-TRL-43, REQ-TRL-46])."""
     task = str(args.get("task", "")).strip().lower()
     if not task:
         return _err("`task` argument is required for trellis_skill_route")
@@ -2078,37 +2418,75 @@ def tool_trellis_skill_route(
             if std not in collected_standards:
                 collected_standards.append(std)
 
-    # Enforce Tier 3 RE authorization gate if a target is supplied for an RE analysis skill ([REQ-TRL-43])
+    # Enforce Tier 3 RE authorization gate across ALL authorization-gated RE skills ([REQ-TRL-43, REQ-TRL-46])
     auth_extra: dict[str, Any] = {}
     auth_note_md = ""
     raw_target = str(args.get("target", "")).strip()
-    if raw_target and top_matches:
-        top_item = top_matches[0][1]
-        if top_item.get("requires_authorization") or top_item.get("id") == "pb-re-understand":
-            auth_ok, auth_msg = check_re_authorization(raw_target, workspace_root=root)
+    raw_artifact = str(args.get("artifact_path", "")).strip() or None
+    audit_log_path = args.get("_audit_log_path") or os.environ.get("TRELLIS_AUDIT_LOG") or None
+    requires_re_auth = any(
+        item.get("requires_authorization") or item.get("id") in ("pb-re-understand", "pb-re-document")
+        for _, item in top_matches
+    )
+    has_reverse_skill = any(item.get("pack") == "reverse" for _, item in top_matches)
+
+    if requires_re_auth:
+        auth_extra["authorization_required"] = True
+        if not raw_target:
+            auth_msg = (
+                "BLOCKED: Target slug is required to verify Tier 3 Ed25519 reverse engineering authorization. "
+                "Run `trellis-mcp --re-approve` (/pb-re-authorize) and pass `target` before analysis ([REQ-TRL-46])."
+            )
+            auth_extra["authorized"] = False
+            auth_extra["authorization_message"] = auth_msg
+            auth_note_md = f"\n- **Authorization Gate:** {auth_msg}"
+            top_tier = 3
+            _audit_re_event(
+                audit_log_path,
+                target="missing",
+                decision="deny:re_route_missing_target",
+                status=403,
+                tool="trellis_skill_route",
+                reason=auth_msg,
+            )
+        else:
+            auth_ok, auth_msg = check_re_authorization(
+                raw_target,
+                workspace_root=root,
+                artifact_path=raw_artifact,
+                audit_log_path=audit_log_path,
+            )
             auth_extra["authorized"] = auth_ok
             auth_extra["authorization_message"] = auth_msg
             auth_note_md = f"\n- **Authorization Gate:** {auth_msg}"
             if not auth_ok:
                 top_tier = 3
+                auth_extra["gate_blocked"] = True
+                auth_extra["isError"] = True
                 auth_skill = next(
                     (s for s in skills_catalog if s.get("id") == "pb-re-authorize"),
                     None,
                 )
-                if auth_skill and matched_skills[0]["id"] != "pb-re-authorize":
-                    matched_skills.insert(
-                        0,
+                if auth_skill:
+                    matched_skills = [
                         {
                             "id": auth_skill["id"],
                             "pack": auth_skill.get("pack", "reverse"),
                             "tier": auth_skill.get("tier", 3),
                             "quota_class": auth_skill.get("quota_class", "S"),
                             "why": auth_msg,
-                        },
-                    )
-                    for std in auth_skill.get("standards", []):
-                        if std not in collected_standards:
-                            collected_standards.append(std)
+                        }
+                    ]
+                    collected_standards = list(auth_skill.get("standards", []))
+    elif has_reverse_skill:
+        _audit_re_event(
+            audit_log_path,
+            target=raw_target or "unspecified",
+            decision="route:reverse_pack",
+            status=200,
+            tool="trellis_skill_route",
+            reason=f"routed={','.join(s['id'] for s in matched_skills)}",
+        )
 
     if top_tier == 3:
         gate_note = "Tier 3: Strictly human-authorized only. Zero autonomous action."
@@ -2135,6 +2513,7 @@ def tool_trellis_skill_route(
         "gate": gate_note,
         "standards": collected_standards,
         "content": [{"type": "text", "text": rendered_text}],
+        "isError": False,
     }
     res.update(auth_extra)
     return res
@@ -2451,6 +2830,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "properties": {
                 "task": {"type": "string", "description": "Description of the development task, bug symptom, or engineering request."},
                 "target": {"type": "string", "description": "Optional target slug for Tier 3 authorization gate checks (e.g., reverse engineering targets)."},
+                "artifact_path": {"type": "string", "description": "Optional path to target artifact for live SHA-256 verification against the signed Tier 3 RE authorization record."},
             },
             "required": ["task"],
         },

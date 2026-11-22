@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,7 +73,7 @@ class TestRePackEvals(unittest.TestCase):
             self.assertFalse(ok_inc)
             self.assertIn("BLOCKED", msg_inc)
 
-            # 4. Complete signed-off authorization file must PASS
+            # 4. Complete UNSIGNED authorization file must STILL be BLOCKED ([REQ-TRL-46])
             auth_file.write_text(
                 "# Authorization: legacy-parser\n"
                 "- **Ownership Basis:** Own legacy internal software recovery\n"
@@ -81,9 +82,49 @@ class TestRePackEvals(unittest.TestCase):
                 "- **Human Approver:** Jane Engineer (2026-11-22)\n",
                 encoding="utf-8",
             )
-            ok_pass, msg_pass = check_re_authorization("legacy-parser", workspace_root=ws)
-            self.assertTrue(ok_pass, msg_pass)
-            self.assertIn("AUTHORIZED", msg_pass)
+            ok_unsigned, msg_unsigned = check_re_authorization("legacy-parser", workspace_root=ws)
+            self.assertFalse(ok_unsigned)
+            self.assertIn("BLOCKED", msg_unsigned)
+
+            # 5. Human Ed25519-signed authorization record with live SHA-256 and <=30d expiry PASSES
+            from trellis_mcp.signing import find_ssh_keygen
+            from trellis_mcp.tools import create_re_authorization
+
+            ssh_keygen = find_ssh_keygen()
+            if ssh_keygen:
+                key_dir = Path(tmp) / "human_keys"
+                key_dir.mkdir()
+                priv_key = key_dir / "approver_ed25519"
+                proc = subprocess.run(
+                    [ssh_keygen, "-q", "-t", "ed25519", "-N", "", "-C", "jane@example.test", "-f", str(priv_key)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                pub_parts = priv_key.with_suffix(".pub").read_text(encoding="utf-8").strip().split()
+                (auth_dir / "allowed_signers").write_text(
+                    f"jane@example.test {pub_parts[0]} {pub_parts[1]}\n",
+                    encoding="utf-8",
+                )
+                sample_bin = ws / "libparser.so"
+                sample_bin.write_bytes(b"\x7fELF-sample-legacy-parser")
+                create_re_authorization(
+                    target="legacy-parser",
+                    artifact_path=sample_bin,
+                    ownership_basis="Own legacy internal software recovery",
+                    authorized_scope="Static analysis of libparser.so in offline container",
+                    lab_isolation="Network-isolated ephemeral VM snapshot",
+                    human_approver="Jane Engineer",
+                    expires_days=7,
+                    signing_key=priv_key,
+                    workspace_root=ws,
+                )
+                ok_pass, msg_pass = check_re_authorization(
+                    "legacy-parser", workspace_root=ws, artifact_path=sample_bin
+                )
+                self.assertTrue(ok_pass, msg_pass)
+                self.assertIn("AUTHORIZED", msg_pass)
 
         # Verify trellis_skill_route flags authorization gate prerequisite when target is unauthorized
         route_unauth = tool_trellis_skill_route(

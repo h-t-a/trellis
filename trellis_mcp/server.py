@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from trellis_mcp import __version__
+from trellis_mcp.audit import TrellisAuditLogger, hash_payload_sha256
 from trellis_mcp.knowledge import tool_trellis_search_knowledge
 from trellis_mcp.pipeline import tool_trellis_pipeline, tool_trellis_synthesize
 from trellis_mcp.router import tool_trellis_route_model
@@ -32,6 +34,7 @@ from trellis_mcp.tools import (
     tool_trellis_spec,
     tool_trellis_test,
     tool_trellis_verify,
+    validate_skill_name,
 )
 
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -201,8 +204,17 @@ def _build_prompt_catalog(workspace_root: Path | None) -> list[dict[str, Any]]:
 class TrellisMCPServer:
     """MCP JSON-RPC 2.0 Server exposing Trellis tools, resources, and prompts."""
 
-    def __init__(self, workspace_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        workspace_root: Path | None = None,
+        audit_log: Path | None = None,
+    ) -> None:
         self.workspace_root = (workspace_root or Path.cwd()).resolve()
+        env_audit = os.environ.get("TRELLIS_AUDIT_LOG", "").strip()
+        resolved_audit = audit_log if audit_log is not None else (Path(env_audit) if env_audit else None)
+        self.audit_logger: TrellisAuditLogger | None = (
+            TrellisAuditLogger(resolved_audit) if resolved_audit is not None else None
+        )
         self._tool_dispatch: dict[str, Callable[[dict[str, Any], Path | None], dict[str, Any]]] = {
             "trellis_get_standard": tool_trellis_get_standard,
             "trellis_rca": tool_trellis_rca,
@@ -287,7 +299,28 @@ class TrellisMCPServer:
                     tool_args["_auth_label"] = caller_label
                 if caller_role:
                     tool_args["_auth_role"] = caller_role
+                if self.audit_logger is not None and self.audit_logger.log_path is not None:
+                    tool_args["_audit_log_path"] = str(self.audit_logger.log_path)
                 result = handler(tool_args, self.workspace_root)
+                if not remote_mode and self.audit_logger is not None and tool_name == "trellis_skill_route":
+                    decision = None
+                    if "authorized" in result:
+                        decision = "allow:re_auth" if result["authorized"] else "deny:re_auth"
+                    try:
+                        self.audit_logger.record(
+                            client_ip="stdio",
+                            key_id=caller_label or "local-stdio",
+                            role=caller_role or "local",
+                            method="MCP_STDIO",
+                            path="tools/call",
+                            status=403 if result.get("gate_blocked") else 200,
+                            latency_ms=0.0,
+                            tool=tool_name,
+                            decision=decision,
+                            args_sha256=hash_payload_sha256(json.dumps(raw_args, sort_keys=True)),
+                        )
+                    except OSError:
+                        pass
                 return self._response(msg_id, result)
 
             if method == "resources/list":
@@ -330,11 +363,13 @@ class TrellisMCPServer:
 
             if method == "prompts/get":
                 name = str(params.get("name", "")).strip().lstrip("/")
-                if not name:
-                    return self._error(msg_id, -32602, "Prompt/skill name is required")
+                if not name or not validate_skill_name(name):
+                    return self._error(msg_id, -32602, f"Invalid prompt/skill name: {name!r}")
                 skill_text = read_bundled_text(
                     f".agents/skills/{name}/SKILL.md", workspace_root=self.workspace_root
                 )
+                if skill_text is None:
+                    skill_text = list_bundled_skills(workspace_root=self.workspace_root).get(name)
                 if skill_text is None:
                     return self._error(msg_id, -32602, f"Unknown prompt/skill: {name}")
                 return self._response(

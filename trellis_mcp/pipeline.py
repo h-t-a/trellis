@@ -61,6 +61,14 @@ def tool_trellis_pipeline(
             f"Stages must be one of: {', '.join(PIPELINE_STAGES)}."
         )
 
+    current_idx = PIPELINE_STAGES.index(current_stage)
+    target_idx = PIPELINE_STAGES.index(target_stage)
+    if target_idx > current_idx + 1:
+        return _err(
+            f"Invalid stage transition `{current_stage}` -> `{target_stage}` ([REQ-TRL-50]): "
+            f"cannot skip stages; next valid forward stage is `{PIPELINE_STAGES[current_idx + 1]}`."
+        )
+
     tier = int(args.get("tier", 2))
     human_approved = bool(args.get("human_approved", False))
     history = [str(item) for item in (args.get("history") or [])]
