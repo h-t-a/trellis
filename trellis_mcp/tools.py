@@ -2163,7 +2163,7 @@ def create_re_authorization(
         f"- **Issued At:** `{issued_at}`\n"
         f"- **Expires At:** `{expires_at}`\n"
     )
-    record_path.write_text(md, encoding="utf-8", newline="\n")
+    record_path.write_bytes(md.replace("\r\n", "\n").encode("utf-8"))
     sig_path = sign_re_authorization_file(record_path, key_path)
     return {
         "record_id": rec_id,

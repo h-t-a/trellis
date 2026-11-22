@@ -327,28 +327,45 @@ class TestSpec004V1Hardening(unittest.TestCase):
             )
             self.assertIn("untrusted_context", ext_res["content"][0]["text"])
 
-            # Windows-style backslash external/ path detection & Python 3.9-3.11 f-string compatibility guard
+            # Windows-style backslash external/ path detection & Python 3.9-3.11 compatibility guard
             import ast
+            import sys
             from trellis_mcp.knowledge import _detect_doc_trust
 
             self.assertFalse(_detect_doc_trust("docs\\external\\vendor.md", "# Vendor note"))
             self.assertTrue(_detect_doc_trust("docs/standards/testing-standard.md", "# Testing"))
             bad_fstrings: list[tuple[str, int, str]] = []
+            bad_py39_calls: list[tuple[str, int, str]] = []
             for py_file in sorted(
                 list((REPO_ROOT / "trellis_mcp").rglob("*.py"))
                 + list((REPO_ROOT / "tests").rglob("*.py"))
             ):
                 src = py_file.read_text(encoding="utf-8")
                 tree = ast.parse(src, filename=str(py_file))
+                rel_py = py_file.relative_to(REPO_ROOT).as_posix()
                 for node in ast.walk(tree):
-                    if isinstance(node, ast.FormattedValue):
+                    # PEP 701 gave ast.FormattedValue exact expression spans in Python 3.12+;
+                    # on Python 3.9-3.11, ast.parse() already rejects backslashes inside {...}.
+                    if sys.version_info >= (3, 12) and isinstance(node, ast.FormattedValue):
                         seg = ast.get_source_segment(src, node) or ""
                         if "\\" in seg:
-                            bad_fstrings.append((py_file.relative_to(REPO_ROOT).as_posix(), node.lineno, seg))
+                            bad_fstrings.append((rel_py, node.lineno, seg))
+                    if (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "write_text"
+                        and any(kw.arg == "newline" for kw in node.keywords)
+                    ):
+                        bad_py39_calls.append((rel_py, node.lineno, "write_text(newline=...)"))
             self.assertEqual(
                 bad_fstrings,
                 [],
                 f"Python 3.9-3.11 forbids backslashes inside f-string expressions: {bad_fstrings}",
+            )
+            self.assertEqual(
+                bad_py39_calls,
+                [],
+                f"Python 3.9 does not support Path.write_text(newline=...): {bad_py39_calls}",
             )
 
     def test_req_trl_49_http_session_host_xfp_and_rotate_key_scopes(self) -> None:

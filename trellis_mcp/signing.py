@@ -189,7 +189,7 @@ def verify_bytes_ed25519(
         payload_file = tmp_dir / "payload.bin"
         sig_file = tmp_dir / "payload.bin.sig"
         payload_file.write_bytes(payload)
-        sig_file.write_text(signature_text, encoding="utf-8", newline="\n")
+        sig_file.write_bytes(signature_text.replace("\r\n", "\n").encode("utf-8"))
         return verify_file_ed25519(
             payload_file,
             sig_file,
