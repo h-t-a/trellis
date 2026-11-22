@@ -918,9 +918,9 @@ class TestSpec002SecurityHardening(unittest.TestCase):
         self.assertGreater(results["bm25_mrr"], 0.40)
 
     def test_req_trl_30_threat_model_and_spec_002_alignment(self) -> None:
-        """[REQ-TRL-30] docs/standards/threat-model.md and docs/specs/002-security-hardening.md document STRIDE and findings."""
-        tm_path = REPO_ROOT / "docs" / "standards" / "threat-model.md"
-        self.assertTrue(tm_path.is_file(), "Missing docs/standards/threat-model.md")
+        """[REQ-TRL-30] docs/standards/trellis-threat-model.md and docs/specs/002-security-hardening.md document STRIDE and findings."""
+        tm_path = REPO_ROOT / "docs" / "standards" / "trellis-threat-model.md"
+        self.assertTrue(tm_path.is_file(), "Missing docs/standards/trellis-threat-model.md")
         tm_text = tm_path.read_text(encoding="utf-8")
 
         for heading in ("STRIDE", "Assets", "Threat Actors", "Spoofing", "Tampering", "Elevation of Privilege"):

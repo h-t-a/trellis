@@ -1,6 +1,7 @@
 # Git Convention and Commit Guidelines (Enterprise Banking Standard)
 
-**Status:** Working standard v0.1 (Aligned with Angular Conventional Commits & Enterprise Banking Standards)  
+**Status:** Canonical Trellis Standard v1.0 (Aligned with Angular Conventional Commits & Enterprise Banking Standards)  
+**Approved By:** Htay Than Aung (`2026-11-22`)  
 **Source:** Adapted from Enterprise Financial Web Application Git Convention Patterns  
 **Related Standards:** [definition-of-done.md](./definition-of-done.md), [testing-standard.md](./testing-standard.md), [security-baseline.md](./security-baseline.md)
 

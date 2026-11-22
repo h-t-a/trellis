@@ -14,15 +14,17 @@ class TestSecurityPackEvals(unittest.TestCase):
     """Verify threat-modeling standard, security pack skills, alias, guardrails, and routing ([REQ-TRL-37..39])."""
 
     def test_req_trl_37_threat_modeling_standard_exists_and_resolves(self) -> None:
-        """[REQ-TRL-37] docs/standards/threat-modeling.md exists, resolves via trellis_get_standard, and covers STRIDE/compliance."""
+        """[REQ-TRL-37] docs/standards/threat-modeling-guide.md exists, resolves via trellis_get_standard (canonical & alias), and covers STRIDE/compliance."""
         from trellis_mcp.tools import STANDARD_FILE_MAP, tool_trellis_get_standard
 
-        std_path = REPO_ROOT / "docs" / "standards" / "threat-modeling.md"
-        self.assertTrue(std_path.is_file(), f"Missing threat-modeling standard file: {std_path}")
-        self.assertIn("threat-modeling", STANDARD_FILE_MAP)
+        std_path = REPO_ROOT / "docs" / "standards" / "threat-modeling-guide.md"
+        self.assertTrue(std_path.is_file(), f"Missing threat-modeling-guide standard file: {std_path}")
+        self.assertIn("threat-modeling-guide", STANDARD_FILE_MAP)
 
-        res = tool_trellis_get_standard({"name": "threat-modeling"}, workspace_root=REPO_ROOT)
+        res = tool_trellis_get_standard({"name": "threat-modeling-guide"}, workspace_root=REPO_ROOT)
         self.assertFalse(res.get("isError", False))
+        alias_res = tool_trellis_get_standard({"name": "threat-modeling"}, workspace_root=REPO_ROOT)
+        self.assertFalse(alias_res.get("isError", False))
         text = res["content"][0]["text"]
 
         # Verify canonical methodology, compliance frameworks, and zero-weaponization controls
@@ -38,7 +40,7 @@ class TestSecurityPackEvals(unittest.TestCase):
             "EU AI Act",
             "Zero-Weaponization",
         ):
-            self.assertIn(required_term, text, f"Missing '{required_term}' in threat-modeling.md")
+            self.assertIn(required_term, text, f"Missing '{required_term}' in threat-modeling-guide.md")
 
     def test_req_trl_38_security_pack_skills_and_alias_conform_to_schema(self) -> None:
         """[REQ-TRL-38] Security pack skills stay <=40 lines, enforce zero-weaponization, and alias pb-security-audit."""

@@ -1,7 +1,9 @@
 # Threat Modeling & Secure Engineering Standard
 
 **Status:** Canonical Trellis Standard v1.0  
-**Source:** Canonical Trellis engineering standard (`docs/standards/threat-modeling.md`)
+**Approved By:** Htay Than Aung (`2026-11-22`)  
+**Source:** Canonical Trellis engineering standard (`docs/standards/threat-modeling-guide.md`)  
+**Related:** [Trellis Control-Plane Threat Model](./trellis-threat-model.md), [Security Baseline](./security-baseline.md), [Data Classification](./data-classification.md)
 
 ---
 

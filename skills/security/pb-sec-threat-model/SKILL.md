@@ -1,13 +1,13 @@
 ---
 name: pb-sec-threat-model
 description: Use when performing STRIDE threat modeling, trust boundary mapping, and abuse-case design for features. Not for line-by-line code audits.
-metadata: {pack: security, tier: 2, quota_class: M, standards: [threat-modeling, security-baseline, data-classification]}
+metadata: {pack: security, tier: 2, quota_class: M, standards: [threat-modeling-guide, security-baseline, data-classification]}
 ---
 
 # Skill: `/pb-sec-threat-model` — STRIDE Threat Modeling & Abuse Cases
 
 **Canonical Standards:**
-- [docs/standards/threat-modeling.md](../../../docs/standards/threat-modeling.md)
+- [docs/standards/threat-modeling-guide.md](../../../docs/standards/threat-modeling-guide.md)
 - [docs/standards/security-baseline.md](../../../docs/standards/security-baseline.md)
 - [docs/standards/data-classification.md](../../../docs/standards/data-classification.md)
 

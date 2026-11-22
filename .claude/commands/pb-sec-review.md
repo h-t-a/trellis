@@ -1,14 +1,14 @@
 ---
 name: pb-sec-review
 description: Use when auditing code, authN/authZ, OWASP Top 10 sinks, hooks, and MCP configs for security flaws. Not for compliance matrix mapping.
-metadata: {pack: security, tier: 2, quota_class: M, standards: [security-baseline, threat-modeling, ai-boundary]}
+metadata: {pack: security, tier: 2, quota_class: M, standards: [security-baseline, threat-modeling-guide, ai-boundary]}
 ---
 
 # Skill: `/pb-sec-review` — Unified Security & Vulnerability Review
 
 **Canonical Standards:**
 - [docs/standards/security-baseline.md](../../docs/standards/security-baseline.md)
-- [docs/standards/threat-modeling.md](../../docs/standards/threat-modeling.md)
+- [docs/standards/threat-modeling-guide.md](../../docs/standards/threat-modeling-guide.md)
 - [docs/standards/ai-boundary.md](../../docs/standards/ai-boundary.md)
 
 ## Gate

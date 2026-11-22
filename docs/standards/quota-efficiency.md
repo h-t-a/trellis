@@ -1,7 +1,7 @@
 # AI Quota, Token Cost & Prompt-Cache Standard (`quota-efficiency`)
 
-**Status:** Working draft v0.1 `[DRAFT]`  
-**Owner:** HTA  
+**Status:** Canonical Trellis Standard v1.0  
+**Approved By:** Htay Than Aung (`2026-11-22`)  
 **Sources:** [trellis-project-research-addendum-01_2026-10-16.md](../knowledge/trellis-project-research-addendum-01_2026-10-16.md) (§17), [evaluation-addendum-01.md](../knowledge/evaluation-addendum-01.md) (`F03`, `F06`, `F07`)
 
 ---

@@ -1,13 +1,13 @@
 ---
 name: pb-sec-standards-map
 description: Use when mapping controls to OWASP ASVS, NIST SSDF, ISO 27001, SOC 2, BIAN, and EU AI Act frameworks. Not for code vulnerability hunting.
-metadata: {pack: security, tier: 1, quota_class: S, standards: [threat-modeling, security-baseline, ai-boundary]}
+metadata: {pack: security, tier: 1, quota_class: S, standards: [threat-modeling-guide, security-baseline, ai-boundary]}
 ---
 
 # Skill: `/pb-sec-standards-map` — Compliance & Security Standards Crosswalk
 
 **Canonical Standards:**
-- [docs/standards/threat-modeling.md](../../../docs/standards/threat-modeling.md)
+- [docs/standards/threat-modeling-guide.md](../../../docs/standards/threat-modeling-guide.md)
 - [docs/standards/security-baseline.md](../../../docs/standards/security-baseline.md)
 - [docs/standards/ai-boundary.md](../../../docs/standards/ai-boundary.md)
 

@@ -1,7 +1,7 @@
 # ADR 0001: Single Source of Truth for Agentic & AI-Driven Engineering Standards
 
-- **Status:** Accepted (v0.1) `[DRAFT]`
-- **Date:** 2026-10-15
+- **Status:** Accepted (v1.0)
+- **Date:** 2026-10-15 (Finalized 2026-11-22)
 - **Source:** Canonical Trellis engineering architecture baseline (`docs/standards/`)
 
 ---
@@ -9,13 +9,13 @@
 ## Context
 
 **Software Engineers** across our teams build and architect systems using **AI agents, foundation models, RAG pipelines, subagents, and MCP tools** across two primary agentic engineering environments:
-1. **Antigravity IDE** (which uses workspace rules such as `GEMINI.md` / `.agents/rules/`, skills in `.agents/skills/`, workflows in `.agents/workflows/`, and artifacts).
+1. **Antigravity IDE** (which uses workspace rules such as `GEMINI.md` / `.agents/rules/`, skills in `.agents/skills/`, and artifacts).
 2. **Claude Code** (which uses `CLAUDE.md`, modular rules in `.claude/rules/*.md`, slash commands in `.claude/commands/*.md`, skills in `.claude/skills/`, subagents in `.claude/agents/*.md`, and hooks in `.claude/hooks/`).
 
 If we write our engineering standards directly inside `CLAUDE.md` and duplicate them into `GEMINI.md` or `.agents/`, several problems arise:
 - **Standard Drift:** Updating a testing or security rule in one tool's folder quickly falls out of sync with the other tool.
-- **Context Bloat:** Claude Code documentation recommends keeping `CLAUDE.md` under roughly **200 lines** for reliability `[VERIFIED]`, and Antigravity caps individual rule files as well. Copying full policies into root context files degrades model adherence.
-- **Anti-Pattern Duplication:** Copying documentation instead of linking is an explicit project-structure anti-pattern identified in our knowledge export.
+- **Context Bloat:** Claude Code documentation recommends keeping `CLAUDE.md` under roughly **200 lines** for reliability, and Antigravity caps individual rule files as well. Copying full policies into root context files degrades model adherence.
+- **Anti-Pattern Duplication:** Copying documentation instead of linking violates the Single Source of Truth discipline enforced across Trellis.
 
 ---
 
@@ -25,7 +25,7 @@ If we write our engineering standards directly inside `CLAUDE.md` and duplicate 
    All canonical engineering standards—[testing-standard.md](../standards/testing-standard.md), [performance-sla.md](../standards/performance-sla.md), [definition-of-done.md](../standards/definition-of-done.md), [ai-boundary.md](../standards/ai-boundary.md), [security-baseline.md](../standards/security-baseline.md), and [git-convention.md](../standards/git-convention.md)—are authored and maintained once in plain, tool-agnostic Markdown inside `docs/standards/`.
 2. **Thin Tool-Specific Pointers:**
    - `CLAUDE.md` stays under 200 lines and imports the canonical standards using `@docs/standards/...` references.
-   - `GEMINI.md` (`[VERIFY]` filename per Antigravity version) and `.agents/rules/standards.md` stay concise and link directly to `docs/standards/*.md`.
+   - `GEMINI.md` and `.agents/rules/standards.md` stay concise and link directly to `docs/standards/*.md`.
    - Rules, commands, workflows, skills, and subagent prompts in `.claude/` and `.agents/` summarize only the immediate action checklist and point to `docs/standards/` for authoritative policies.
 3. **Shared Review Gates via `templates/`:**
    Both tools enforce the same human review gates (Implementation Plan before code, Walkthrough/PR description after implementation, Test Plan for SLAs) using shared Markdown templates in `templates/`.

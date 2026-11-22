@@ -50,12 +50,18 @@ STANDARD_FILE_MAP: dict[str, str] = {
     "data-classification": "docs/standards/data-classification.md",
     "documentation-standard": "docs/standards/documentation-standard.md",
     "database-standard": "docs/standards/database-standard.md",
-    "threat-modeling": "docs/standards/threat-modeling.md",
+    "trellis-threat-model": "docs/standards/trellis-threat-model.md",
+    "threat-modeling-guide": "docs/standards/threat-modeling-guide.md",
     "network-standard": "docs/standards/network-standard.md",
     "re-policy": "docs/standards/re-policy.md",
     "spec-template": "templates/spec-template.md",
     "implementation-plan": "templates/implementation-plan.md",
     "walkthrough": "templates/walkthrough.md",
+}
+
+_STANDARD_ALIASES: dict[str, str] = {
+    "threat-model": "trellis-threat-model",
+    "threat-modeling": "threat-modeling-guide",
 }
 
 # F04: Patterns for raw PAN/card numbers (13-19 digits) and common credentials/tokens
@@ -371,6 +377,7 @@ def _load_standard(
     write_cache: bool = True,
 ) -> dict[str, Any]:
     """Resolve a standard by name/version, preferring disk/bundle then the offline cache."""
+    name = _STANDARD_ALIASES.get(name, name)
     manifest = _standard_manifest(root)
     entry = manifest.get(name)
     if not entry:
@@ -464,6 +471,7 @@ def tool_trellis_get_standard(
 ) -> dict[str, Any]:
     """Return the authoritative Trellis standard or template by name and optional version."""
     name = str(args.get("name", "all")).strip().lower()
+    name = _STANDARD_ALIASES.get(name, name)
     version = args.get("version")
     offline = bool(args.get("offline", False))
     root = _resolve_root(workspace_root)
@@ -514,6 +522,7 @@ def tool_trellis_verify(
 ) -> dict[str, Any]:
     """Verify the SHA-256 hash and optional HMAC signature of a retrieved standard ([REQ-P3-05])."""
     name = str(args.get("name", "")).strip().lower()
+    name = _STANDARD_ALIASES.get(name, name)
     if not name:
         return _err("Provide the standard 'name' to verify.")
     root = _resolve_root(workspace_root)
@@ -713,7 +722,12 @@ def _is_placeholder_value(value: str) -> bool:
     )
 
 
-def _scan_redaction_violations(text: str, ignore_placeholders: bool = False) -> list[str]:
+def _scan_redaction_violations(
+    text: str,
+    ignore_placeholders: bool = False,
+    *,
+    include_confidential_pii: bool = True,
+) -> list[str]:
     violations: list[str] = []
     for pan_match in _PAN_PATTERN.finditer(text):
         raw_pan = pan_match.group(0)
@@ -733,7 +747,7 @@ def _scan_redaction_violations(text: str, ignore_placeholders: bool = False) -> 
     nrc_match = _MM_NRC_RE.search(text)
     if nrc_match and not (ignore_placeholders and _is_placeholder_value(nrc_match.group(0))):
         violations.append("Regional national ID (Myanmar NRC) pattern detected")
-    if not ignore_placeholders:
+    if include_confidential_pii and not ignore_placeholders:
         if _MM_PHONE_RE.search(text):
             violations.append("Regional phone number pattern detected")
         if _IBAN_RE.search(text):
@@ -1845,20 +1859,22 @@ def tool_trellis_classify(
     if not content.strip():
         return _err("`content` is required for trellis_classify.")
 
-    restricted: list[str] = list(_scan_redaction_violations(content))
-    if _JWT_RE.search(content):
-        restricted.append("JWT bearer token pattern detected")
+    restricted: list[str] = list(
+        _scan_redaction_violations(content, include_confidential_pii=False)
+    )
     lower = content.lower()
     restricted += [f"Restricted keyword: `{kw}`" for kw in _RESTRICTED_KEYWORDS if kw in lower]
+    restricted = list(dict.fromkeys(restricted))
 
     confidential: list[str] = []
     if _EMAIL_RE.search(content):
         confidential.append("Email address pattern detected")
-    if _PHONE_RE.search(content):
+    if _PHONE_RE.search(content) or _MM_PHONE_RE.search(content):
         confidential.append("Phone number pattern detected")
     if _IBAN_RE.search(content):
         confidential.append("IBAN / bank account pattern detected")
     confidential += [f"Confidential keyword: `{kw}`" for kw in _CONFIDENTIAL_KEYWORDS if kw in lower]
+    confidential = list(dict.fromkeys(confidential))
 
     if restricted:
         classification = "Restricted"

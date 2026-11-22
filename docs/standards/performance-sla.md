@@ -1,27 +1,28 @@
 # Performance Testing & SLA Standard
 
-**Status:** Working draft v0.1 `[SOURCE: Developers, with corrections]` `[DRAFT]`  
-**Source:** Canonical Trellis engineering standard (`docs/standards/`)
+**Status:** Canonical Trellis Standard v1.0  
+**Approved By:** Htay Than Aung (`2026-11-22`)  
+**Source:** Canonical Trellis engineering standard (`docs/standards/performance-sla.md`)
 
 ---
 
-## 1. Clarifying Throughput Units Before Sizing `[VERIFY]`
+## 1. Clarifying Throughput Units Before Sizing
 
 > [!WARNING]
-> **Unconfirmed Requirement - Do Not Treat Ambiguous Stakeholder Numbers as Finalized SLA**
+> **Mandatory Pre-Sizing Verification — Never Treat Ambiguous Stakeholder Numbers as Finalized SLA**  
 > When stakeholders provide raw load numbers (for example, `10,000` for a high-volume API or `1,000+` for a web portal), never assume the unit without written confirmation.
 >
-> **Action Required Before Finalizing Architecture or Test Design:**
+> **Required Action Before Finalizing Architecture or Test Design:**  
 > Confirm explicitly with stakeholders whether target numbers mean:
 > 1. **TPS** (completed business transactions per second),
 > 2. **Concurrent users** (simultaneous active sessions / VUs), or
-> 3. **Daily transaction volume** (total transactions per day).
+> 3. **Daily transaction volume** (total transactions per day, with peak-hour burst multiplier).
 >
 > Each interpretation changes system architecture, infrastructure sizing, and load-test design completely.
 
 ---
 
-## 2. Core Performance Terminology `[SOURCE: Developers, with corrections]`
+## 2. Core Performance Terminology
 
 | Term | Definition | Notes |
 | :--- | :--- | :--- |
@@ -35,7 +36,7 @@
 
 ---
 
-## 3. Sizing Relationship: Little's Law `[SOURCE: Developers, with corrections]`
+## 3. Sizing Relationship: Little's Law
 
 Use **Little's Law** to relate concurrent Virtual Users (VUs), throughput (TPS), response time, and user think time:
 
@@ -47,56 +48,63 @@ $$\text{Concurrent VUs} \approx \text{TPS} \times (\text{Response Time} + \text{
 
 ---
 
-## 4. SLA Specification Template (With Example Numbers Only) `[DRAFT]`
+## 4. SLA Specification Template & Default Enterprise Baselines
 
 > [!NOTE]
-> The numbers below (`10,000 TPS sustained 30 min, p95 < 2 s, error rate < 0.1 %`) are **illustrative examples only** from the knowledge export-they are **not** agreed project targets. Replace the placeholders in [test-plan.md](../../templates/test-plan.md) once Management confirms the target metrics.
+> The rows below provide **configurable enterprise reference defaults** for services adopting Trellis. Override each project's concrete targets in [test-plan.md](../../templates/test-plan.md) with written sign-off from the service owner before running release load tests.
 
-**Illustrative Example SLA Statement:**
-> *"10,000 TPS sustained for 30 minutes, with p95 response time < 2.0 s, p99 < [X] s, and error rate < 0.1%."* *(Example only - not an approved target)*
+**Reference SLA Format:**
+> *"Target TPS sustained for 30 minutes, with `p95` response time `< 500 ms` (API) / `< 2.0 s` (multi-step portal flow), `p99` `< 2.0 s` / `< 5.0 s`, and error rate `< 0.1%`."*
 
-### Project SLA Table Template
+### Configurable Project SLA Baseline Table
 
-| Application / Flow | Target Throughput (`[VERIFY: TPS vs Users vs Daily Volume]`) | Sustained Hold Duration | Latency `p50` | Latency `p95` | Latency `p99` | Max Error Rate | Sign-Off Owner |
+| Service Archetype | Target Throughput Unit (Confirm Before Sizing) | Sustained Hold Duration | Latency `p50` | Latency `p95` | Latency `p99` | Max Error Rate | Sign-Off Owner |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| *Example: Checkout API Flow (EXAMPLE ONLY)* | *1,000 TPS (example)* | *30 min (example)* | *< 0.5 s (example)* | *< 2.0 s (example)* | *< 5.0 s (example)* | *< 0.1% (example)* | *[Named Owner]* |
-| **Primary API Service** | `TODO [VERIFY with Stakeholders]` | `TODO` | `TODO` | `TODO` | `TODO` | `TODO` | `TODO` |
-| **Web Portal** | `TODO [VERIFY with Stakeholders]` | `TODO` | `TODO` | `TODO` | `TODO` | `TODO` | `TODO` |
+| **Transactional Core API** | Confirmed Peak TPS (e.g., 500–10,000 TPS) | `>= 30 min` | `< 150 ms` | `< 500 ms` | `< 1,500 ms` | `< 0.1%` | Service Tech Lead |
+| **Web Portal / BFF Journey** | Confirmed Concurrent VUs / TPS | `>= 30 min` | `< 500 ms` | `< 2.0 s` | `< 5.0 s` | `< 0.5%` | Product & QA Lead |
+| **Local / Control-Plane Tooling (`trellis-mcp`)** | Single-node tool RPCs & HTTP admin endpoints | Continuous CI | `< 50 ms` | `< 150 ms` | `< 500 ms` | `< 0.1%` | Maintainer |
 
 ---
 
-## 5. Acceptance Methodology & Test Types
+## 5. Acceptance Methodology, Test Types & Load Tooling
 
-### 5.1 Ramp-Up vs. Acceptance Hold (Correction to Earlier Notes) `[SOURCE: Developers, with corrections]`
-- **Correction:** Merely *"ramping VUs up until the target is reached"* describes only the **ramp-up phase**, not an acceptance test.
-- **True Acceptance Criteria:**
-  1. Ramp up to the target load.
-  2. **Hold the target load steady for a defined duration** (e.g., 30–60 minutes) and verify that all SLA metrics (`p50`/`p95`/`p99`, TPS, error rate) pass throughout the sustained window.
-  3. In a separate **stress phase**, push beyond the target load to identify the system's breaking point and failure mode.
+### 5.1 Ramp-Up vs. Sustained Acceptance Hold
+- Merely *"ramping VUs up until the target is reached"* validates only the **ramp-up phase**, not an acceptance test.
+- **Mandatory Acceptance Criteria:**
+  1. Ramp up smoothly to target load without artificial thundering-herd artifacts.
+  2. **Hold the target load steady for a defined duration** (`30–60 minutes`) and verify that all SLA metrics (`p50`/`p95`/`p99`, TPS, error rate, resource saturation) remain within bounds across the full hold window.
+  3. In a separate **stress phase**, push beyond target load to locate the breaking point and verify graceful degradation and post-spike recovery.
 
-### 5.2 Performance Test Types `[TO RESEARCH]`
-- **Load Test:** Verify system behavior under expected peak target load held for a sustained duration.
-- **Stress Test:** Push load beyond target capacity to find the breaking point and verify graceful degradation/recovery.
-- **Endurance / Soak Test:** Run sustained load over an extended period to detect memory leaks, connection pool exhaustion, or storage growth.
-- **Spike Test:** Subject the system to sudden, extreme bursts of traffic.
-- **Additional Test Types (`TODO [TO RESEARCH]`):**
-  - **Volume Testing** (behavior against large database table sizes / historical data volumes)
-  - **Scalability Testing** (horizontal/vertical scaling efficiency)
-  - **Capacity-Planning Testing** (determining infrastructure required for future growth)
+### 5.2 Standard Performance Test Types
+- **Load Test:** Verify system behavior under expected peak target load held for a sustained duration (`30–60 min`).
+- **Stress Test:** Push load beyond target capacity (`1.5x–3x`) to identify breaking points, queue backpressure, and recovery behavior.
+- **Endurance / Soak Test:** Run sustained baseline load (`4–24 hours`) to detect memory leaks, connection pool exhaustion, file descriptor leaks, or unbounded cache growth.
+- **Spike Test:** Subject the system to sudden extreme bursts (`5x–10x` for `1–5 min`) to validate autoscaling, circuit breakers, and rate limiters.
+- **Volume Test:** Execute target queries and batch jobs against production-scale table sizes and historical row counts to catch index degradation and plan regressions.
+- **Scalability Test:** Measure horizontal/vertical throughput linearity as replica count or CPU/RAM increases (`1x -> 2x -> 4x`) to detect shared-lock or single-writer bottlenecks.
+- **Capacity-Planning Test:** Project headroom against 12-month traffic growth and define concrete infrastructure scaling triggers before saturation.
 
-### 5.3 Load Testing Tooling Comparison `[TO RESEARCH]`
-- `TODO [TO RESEARCH]`: Compare **Apache JMeter**, **Grafana k6**, and other candidate tools against team skills, CI integration, protocol support, and reporting requirements.
+### 5.3 Load Testing Tooling Comparison
+
+| Tool | Best Fit | Scripting & Git Diffability | CI / Automation Fit | Protocol Coverage |
+| :--- | :--- | :--- | :--- | :--- |
+| **Grafana k6** *(Recommended Default for CI/APIs)* | Developer-owned API, HTTP/2, gRPC, WebSocket, and CI threshold gates | JavaScript/TypeScript modules (clean Git diffs, modular scenarios) | Native exit-code SLA thresholds, lightweight single Go binary | HTTP/1.1/2/3, WebSockets, gRPC, browser module |
+| **Apache JMeter** | Enterprise banking protocols, legacy SOAP/JMS/JDBC/ISO-8583 gateways | XML `.jmx` plans (heavier diffs; parameterize via CSV/properties) | Headless CLI (`-n -t -l`) + HTML dashboard report generation | HTTP, JDBC, JMS, LDAP, TCP, SOAP, rich plugin ecosystem |
+| **Locust** | Python-centric teams modeling complex stateful user journeys | Pure Python user classes (easy custom auth/signing logic) | Headless CLI (`--headless --csv`) + distributed master/worker | HTTP/HTTPS + arbitrary Python client libraries |
 
 ---
 
-## 6. Mandatory Checklist Items (Missing from Original Notes) `[SOURCE: Developers, with corrections]`
+## 6. Mandatory Execution Checklist & Cadence
 
-Every performance test plan and execution must address these seven items that were missing from the initial meeting notes:
+Every performance test plan and execution must satisfy these seven controls:
 
 1. **Baseline Measurement Before Changes:** Record baseline throughput, latency percentiles, and resource usage before introducing major code or architectural changes.
-2. **Production-Like Test Environment and Data Volume:** Execute performance tests against an environment whose topology, sizing ratio, and database row counts reflect production-not an empty database.
-3. **Realistic Test Data and Transaction Scripts:** Model multi-step user journeys (e.g., `Login -> Balance Inquiry -> Transfer -> Confirm`) with realistic think times and varied accounts rather than hitting a single cached endpoint repeatedly.
+2. **Production-Like Test Environment and Data Volume:** Execute performance tests against an environment whose topology, sizing ratio, and database row counts reflect production—never an empty database.
+3. **Realistic Test Data and Transaction Scripts:** Model multi-step user journeys (e.g., `Login -> Balance Inquiry -> Transfer -> Confirm`) with realistic think times and varied synthetic accounts rather than hitting a single cached endpoint repeatedly.
 4. **System Monitoring During Tests:** Actively capture CPU, memory, disk/DB IOPS, database connection pools, thread pools, and garbage collection (GC) metrics alongside load-generator metrics.
-5. **Bottleneck Analysis and Re-Test Loop:** Document identified bottlenecks, apply targeted fixes, and re-run the test against the baseline to verify improvement.
+5. **Bottleneck Analysis and Re-Test Loop:** Document identified bottlenecks, apply targeted fixes ([complexity-and-performance.md](./complexity-and-performance.md)), and re-run the test against the baseline to verify improvement.
 6. **Explicit Pass/Fail Criteria and Sign-Off Owner:** Define numeric SLA thresholds prior to test execution and assign a named sign-off owner.
-7. **Execution Cadence:** Define when performance tests run (`TODO [TO RESEARCH]`: e.g., per release, nightly soak, or on major architectural/database changes).
+7. **Execution Cadence:**
+   - **Per-PR (CI):** Lightweight micro-benchmarks and latency/memory regression checks on critical hot paths (`< 60 s`).
+   - **Per-Release Candidate:** Full sustained Load Test (`>= 30 min` hold) + Volume check against agreed SLA thresholds (blocking Release DoD).
+   - **Nightly / Pre-Major Architecture Change:** Endurance/Soak (`>= 4 h`), Spike, and Stress tests whenever database schemas, connection pooling, caching, or core runtimes change.
